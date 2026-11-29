@@ -2,6 +2,24 @@
 
 Methods: [acceptance](../../precision-compare/references/acceptance.md), [community lookup](workflow.md#route-community-results).
 
+## Dispatch handoff
+
+A version-pinned `<numericbridge-task>` carries the task configuration and the grants
+for this case. It does not define the execution procedure.
+
+| Field | How to use it |
+| --- | --- |
+| `mode="prepare-only"` | Prepare locally only. Do not connect to runners, probe remote hosts, or allocate devices, even if one side or an optional field is filled. |
+| `mode="verify-before-run"` | With both `a-access` and `b-access` present, verify the handoff before executing. Use only the specified authorized accounts or queues and cards or quotas. If either runner entry is missing, stay in preparation mode. |
+| `routine-setup` = `allow` | Authorizes the [environment stage](workflow.md#prepare-the-environment) within the specified resources, including case-private workspace, compatible cache or environment reuse, approved pinned public models and dependencies, and permitted node-local compiler scratch. It does not authorize changes to shared software or bypassing host/network rules. |
+| `background-run` = `allow` | Authorizes [bounded continuation](../../precision-compare/references/automation.md#bind-and-run) of the same case in the granted resources, using a platform-approved supervisor or queue. It does not grant more resources, unbounded retries, or permission to send a contribution. |
+| `extra-limits` | Apply any narrower operator restrictions together with platform, queue, network and budget limits. If no extra time cap is given, use applicable platform limits and the workflow's bounded execution; do not demand a new user cap just to start an otherwise authorized run. |
+| `evidence-transfer` | If explicitly filled, apply only the stated fields and destinations and the minimal exchange rules below. An empty field grants no private transfer. This never grants submission consent. |
+
+An empty runtime grant adds no permission; a separate explicit grant still
+applies within its scope. Establish no new authorization from a preparation-only
+prompt. Preserve settled grants and restrictions on resume; recheck only changes.
+
 ```xml
 <request file="request.json">
   <confirm>
