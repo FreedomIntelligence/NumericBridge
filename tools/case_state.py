@@ -91,6 +91,10 @@ _OUTCOMES = _ACCEPTED_OUTCOMES + ('bounded_attribution', 'partial')
 _FOCUSED = ('pass', 'fail', 'not_run')
 _RELATIONS = ('independent', 'unproven', 'contributing_cause', 'verified_fix')
 _REVIEW_STATES = ('pending_review', 'needs_information', 'accepted', 'declined', 'published')
+_PATCH_PR_DRAFT_POLICIES = ('required_on_library_defect',)
+_CONTRIBUTION_DECISION_POLICIES = ('required_on_diagnosis',)
+_UPSTREAM_FILING_POLICIES = ('maintainers_only',)
+_DRAFT_DECISIONS = ('pr_draft_main', 'backport_draft')
 
 
 def _matches(pattern, value):
@@ -518,16 +522,46 @@ def _delivery_summary(summary, problems, *, done, goal, failure_policy, request,
         _community(summary['community'], current, path + '.community', problems)
 
 
-def _community_completion(state, summary, problems):
+def _contribution_decisions_report(delivery, problems, *, case_dir):
+    path = 'delivery_summary.delivery.contribution_decisions'
+    ref = delivery.get('contribution_decisions') if isinstance(delivery, dict) else None
+    if not _nonblank(ref):
+        if case_dir is not None and (Path(case_dir) / 'result' / 'contribution-decisions.json').is_file():
+            ref = 'result/contribution-decisions.json'
+        else:
+            problems.append(f'{path}: diagnosed or restored repair requires audited contribution-decisions.json')
+            return None
+    if case_dir is None:
+        return None
+    saved = _local_file(case_dir, ref, path, problems)
+    if saved is None:
+        return None
+    try:
+        report = json.loads(saved.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        problems.append(f'{path}: cannot read contribution decisions: {exc}')
+        return None
+    audit_obj = report.get('audit') if isinstance(report, dict) else None
+    decisions = report.get('decisions') if isinstance(report, dict) else None
+    if (not isinstance(report, dict) or report.get('kind') != 'contribution-decisions'
+            or report.get('schema_version') != 1 or not isinstance(decisions, list)
+            or not isinstance(audit_obj, dict) or audit_obj.get('status') != 'ok'):
+        problems.append(f'{path}: contribution-decisions.json must pass diagnosis_state.py audit (audit.status=ok)')
+        return None
+    return report
+
+
+def _community_completion(state, summary, problems, *, sharing=None, decisions_report=None):
     digest = state.get('community_draft_sha256')
     if digest is not None and not _matches(_DIGEST, digest):
         problems.append('community_draft_sha256 must identify the exact reviewed draft')
     if not isinstance(summary, dict):
         return
     rows = summary.get('community')
-    matched = isinstance(rows, list) and _matches(_DIGEST, digest) and any(
-        isinstance(row, dict) and isinstance(row.get('receipt_binding'), dict)
-        and row['receipt_binding'].get('draft_sha256') == digest for row in rows)
+    matched_rows = [row for row in (rows if isinstance(rows, list) else [])
+                    if isinstance(row, dict) and isinstance(row.get('receipt_binding'), dict)
+                    and _matches(_DIGEST, digest) and row['receipt_binding'].get('draft_sha256') == digest]
+    matched = bool(matched_rows)
     local = summary.get('community_local_only')
     local_ok = (isinstance(local, dict) and 'draft_sha256' in local
                 and local['draft_sha256'] == digest and _nonblank(local.get('reason')))
@@ -537,6 +571,23 @@ def _community_completion(state, summary, problems):
         problems.append('community completion requires a receipt for the current draft or a matching community_local_only reason')
     if matched and local_ok:
         problems.append('the current draft cannot be both received and local-only')
+    if (state.get('status') == 'done' and matched and isinstance(sharing, dict)
+            and sharing.get('patch_pr_draft') == 'required_on_library_defect'):
+        needs_pr = isinstance(decisions_report, dict) and any(
+            isinstance(d, dict) and d.get('decision') in _DRAFT_DECISIONS
+            for d in decisions_report.get('decisions', []))
+        bound_ids = {cand.get('candidate_id') for row in matched_rows
+                     for cand in row['receipt_binding'].get('candidates', [])
+                     if isinstance(cand, dict) and isinstance(cand.get('candidate_id'), str)}
+        if needs_pr and not bound_ids:
+            problems.append('patch_pr_draft=required_on_library_defect requires at least one bound PatchCandidate in the receipt '
+                            'when contribution-decisions.json declares pr_draft_main or backport_draft')
+        delivery = summary.get('delivery')
+        cid = delivery.get('candidate_id') if isinstance(delivery, dict) else None
+        candidates = summary.get('candidates') if isinstance(summary.get('candidates'), list) else []
+        final = next((c for c in candidates if isinstance(c, dict) and c.get('id') == cid), None)
+        if needs_pr and final is not None and _matches(_DIGEST, final.get('patch_sha256')) and cid not in bound_ids:
+            problems.append(f'final patched candidate {cid} must be bound in the community receipt')
     if state.get('stage') == 'community_contribution':
         delivery = summary.get('delivery')
         if state.get('status') == 'partial' or (isinstance(delivery, dict) and delivery.get('outcome') == 'partial'):
@@ -611,16 +662,33 @@ def validate(state, *, request=None, case_dir=None):
             and completion_goal in _COMPLETION_GOALS and _original_contract(request) is None):
         problems.append('formal comparison requires the confirmed original_contract workload, base and criterion digests')
     sharing = request.get('community_contribution') if isinstance(request, dict) else None
+    if isinstance(sharing, dict):
+        if 'patch_pr_draft' in sharing and sharing['patch_pr_draft'] not in _PATCH_PR_DRAFT_POLICIES:
+            problems.append('request.community_contribution.patch_pr_draft must be required_on_library_defect when supplied')
+        if 'contribution_decisions' in sharing and sharing['contribution_decisions'] not in _CONTRIBUTION_DECISION_POLICIES:
+            problems.append('request.community_contribution.contribution_decisions must be required_on_diagnosis when supplied')
+        if 'upstream_filing' in sharing and sharing['upstream_filing'] not in _UPSTREAM_FILING_POLICIES:
+            problems.append('request.community_contribution.upstream_filing must be maintainers_only when supplied')
     summary = state.get('delivery_summary')
     share_requested = isinstance(sharing, dict) and sharing.get('consent') == 'share'
+    review_requested = isinstance(sharing, dict) and sharing.get('review_requested') is True
     if status == 'done' and share_requested and not community_stage:
         problems.append('done with recorded share consent requires resolving the community_contribution stage')
+    elif status == 'done' and review_requested and not community_stage:
+        problems.append('done with community review_requested requires resolving the community_contribution stage')
     if community_stage and failure_policy in _FAILURE_POLICIES and isinstance(request, dict) and not (
-        share_requested or (isinstance(sharing, dict) and sharing.get('review_requested') is True)
+        share_requested or review_requested
     ):
         problems.append('community contribution requires an explicit community review request or recorded share consent')
-    if community_stage or (status == 'done' and share_requested):
-        _community_completion(state, summary, problems)
+    decisions_report = None
+    if local_complete and isinstance(sharing, dict) and sharing.get('contribution_decisions') == 'required_on_diagnosis':
+        delivery = summary.get('delivery') if isinstance(summary, dict) else None
+        outcome = delivery.get('outcome') if isinstance(delivery, dict) else None
+        diagnosis_exists = case_dir is not None and (Path(case_dir) / 'diagnosis.json').is_file()
+        if outcome == 'acceptance_restored' or diagnosis_exists or (isinstance(delivery, dict) and delivery.get('diagnosis_evidence')):
+            decisions_report = _contribution_decisions_report(delivery, problems, case_dir=case_dir)
+    if community_stage or (status == 'done' and (share_requested or review_requested)):
+        _community_completion(state, summary, problems, sharing=sharing, decisions_report=decisions_report)
     repair = completion_goal in _COMPLETION_GOALS
     label = 'repair' if repair else 'case'
     if (local_complete or status == 'partial') and jobs:

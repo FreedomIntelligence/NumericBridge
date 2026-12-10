@@ -21,8 +21,11 @@ Digest = Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$')]
 Url = Annotated[str, StringConstraints(min_length=1, max_length=1000)]
 SettingName = Annotated[str, StringConstraints(pattern=r'^[a-zA-Z][a-zA-Z0-9_ .-]{0,63}$')]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+HardwareName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Number = Annotated[float, Field(allow_inf_nan=False)] | int
 Task = Literal['inference', 'sft', 'rl']
+ExecutionMode = Literal['stock', 'patched', 'operator_policy']
+_HARDWARE_SPEC_NOISE = re.compile(r'\b(?:PCI\s*ID|MiB|GiB|MHz|TDP|classification|actual|comparison)\b|[;/]', re.I)
 
 
 class Record(BaseModel):
@@ -57,9 +60,16 @@ class Library(Record):
 
 
 class Setup(Record):
-    hardware: Short
+    hardware: HardwareName
     libraries: Annotated[list[Library], Field(min_length=1, max_length=12)]
     settings: Annotated[dict[SettingName, Short | bool | Number], Field(max_length=24)] = Field(default_factory=dict)
+
+    @model_validator(mode='after')
+    def check_hardware(self):
+        if _HARDWARE_SPEC_NOISE.search(self.hardware):
+            raise ValueError('hardware must be a concise platform name (e.g. "Ascend 910C" or "NVIDIA H200"); '
+                             'put device details like actual SKU, memory, or PCI ID in settings')
+        return self
 
 
 class Side(Setup):
@@ -116,6 +126,19 @@ class Acceptance(Record):
     criterion: Text
 
 
+class EvaluationBaseline(Record):
+    verdict: Literal['fail', 'noise_limited', 'not_run']
+    summary: Text
+    metrics: list[Metric] = Field(default_factory=list, max_length=40)
+
+    @model_validator(mode='after')
+    def check_baseline(self):
+        _unique(self.metrics, 'baseline metric')
+        if self.verdict in ('fail', 'noise_limited') and not self.metrics:
+            raise ValueError('baseline fail or noise_limited requires at least one measured baseline metric')
+        return self
+
+
 class Evaluation(Record):
     kind: Literal['evaluation']
     id: Slug
@@ -125,6 +148,8 @@ class Evaluation(Record):
     workload: Text
     sides: Annotated[list[Side], Field(min_length=2, max_length=2)]
     acceptance: Acceptance
+    execution_mode: ExecutionMode = 'stock'
+    baseline: EvaluationBaseline | None = None
     run_status: Literal['completed', 'partial'] = 'completed'
     metrics: Annotated[list[Metric], Field(min_length=1, max_length=40)]
     coverage: Coverage
@@ -137,6 +162,22 @@ class Evaluation(Record):
         _unique(self.sides, 'side')
         _unique(self.metrics, 'metric')
         _proof(self.reproducer, self.references)
+        if self.execution_mode != 'stock' and self.baseline is None:
+            raise ValueError('non-stock evaluation (patched or operator_policy) requires baseline failure or not_run data')
+        if self.execution_mode == 'stock' and self.baseline is not None:
+            raise ValueError('stock evaluation must not include a modified-from baseline')
+        return self
+
+
+class IssueDecision(Record):
+    decision: Literal['pr_draft_attached', 'fixed_upstream', 'record_only']
+    reason: Text
+    fixed_in: Short | None = None
+
+    @model_validator(mode='after')
+    def check_decision(self):
+        if self.decision == 'fixed_upstream' and not self.fixed_in:
+            raise ValueError('fixed_upstream contribution_decision requires fixed_in version or commit')
         return self
 
 
@@ -154,6 +195,7 @@ class Issue(Record):
     reproducer: Text | None = None
     references: list[PublicReference] = Field(default_factory=list, max_length=8)
     limitations: list[Text] = Field(default_factory=list, max_length=8)
+    contribution_decision: IssueDecision | None = None
 
     @model_validator(mode='after')
     def check_evidence(self):
@@ -241,13 +283,25 @@ class Contribution(Record):
             raise ValueError('schema_version must be integer 1')
         date.fromisoformat(self.measured_on)
         _unique(self.items, 'item')
-        issues = {item.id for item in self.items if isinstance(item, Issue)}
+        issue_map = {item.id: item for item in self.items if isinstance(item, Issue)}
         patches = [item for item in self.items if isinstance(item, PatchCandidate)]
         if len(self.items) + len(patches) > MAX_EVIDENCE_FILES:
             raise ValueError(f'public evidence and private attachments exceed {MAX_EVIDENCE_FILES} objects')
         tasks = {item.task for item in self.items if not isinstance(item, PatchCandidate)}
-        if len(tasks) != 1 or any(item.issue_id not in issues for item in patches):
+        if len(tasks) != 1 or any(item.issue_id not in issue_map for item in patches):
             raise ValueError('one task per contribution; each patch must reference an issue in this contribution')
+        patched_issues = {item.issue_id for item in patches}
+        for issue in issue_map.values():
+            if issue.classification != 'confirmed-defect':
+                continue
+            decision = issue.contribution_decision
+            if issue.id in patched_issues:
+                if decision is not None and decision.decision != 'pr_draft_attached':
+                    raise ValueError(f'confirmed-defect issue {issue.id} has a PatchCandidate; '
+                                     'contribution_decision must be pr_draft_attached or omitted')
+            elif decision is None or decision.decision not in ('fixed_upstream', 'record_only'):
+                raise ValueError(f'confirmed-defect issue {issue.id} requires a matching PatchCandidate or an explicit '
+                                 'contribution_decision (fixed_upstream or record_only)')
         return self
 
 
@@ -344,8 +398,11 @@ def compile_contribution(packet, credit, *, trusted_repos=None):
     issues = {item.id: item for item in packet.items if isinstance(item, Issue)}
     case_refs = []
 
+    def item_identity(item_id):
+        return packet.id if item_id == packet.id else f'{packet.id}-{item_id}'
+
     def evidence(item, document):
-        path = f'evidence/submissions/{packet.id}-{item.id}.json'
+        path = f'evidence/submissions/{item_identity(item.id)}.json'
         public[path] = document
         ref = dict(file=path, sha256=sha256(encode(document)).hexdigest())
         case_refs.append(ref)
@@ -357,17 +414,21 @@ def compile_contribution(packet, credit, *, trusted_repos=None):
                           scope=scope, evidence=[ref]))
 
     for item in packet.items:
-        identity = f'{packet.id}-{item.id}'
+        identity = item_identity(item.id)
         if isinstance(item, Evaluation):
+            baseline_data = item.baseline.model_dump() if item.baseline is not None else None
             measured = dict(**({'reproducer': item.reproducer} if item.reproducer else {}),
-                            references=_references(item.references))
+                            references=_references(item.references),
+                            execution_mode=item.execution_mode,
+                            **({'baseline': baseline_data} if baseline_data is not None else {}))
             ref = evidence(item, measured)
             comparison = dict(id=identity, title=item.title, scope=item.workload,
                               side_ids=[side.id for side in item.sides],
                               metrics=[row.model_dump() | {'label':row.id} for row in item.metrics],
                               coverage=[item.coverage.model_dump() | {'label': 'Measured workload'}])
             evaluations.append(dict(id=identity, title=item.title, date=packet.measured_on, task=item.task,
-                                    status=item.run_status,
+                                    status=item.run_status, execution_mode=item.execution_mode,
+                                    **({'baseline': baseline_data} if baseline_data is not None else {}),
                                     acceptance=item.acceptance.model_dump(), model=item.model.model_dump(),
                                     summary=item.workload, sides=[_setup(side) | {'label':side.id} for side in item.sides],
                                     common=[], differences=[], comparisons=[comparison], notes=item.limitations,
@@ -384,7 +445,7 @@ def compile_contribution(packet, credit, *, trusted_repos=None):
             issue = issues[item.issue_id]
             v = item.verification
             attachment = _pr_attachment(item, issue, credit, trusted_repos)
-            review[f'review/{packet.id}-{item.id}.json'] = attachment
+            review[f'review/{identity}.json'] = attachment
             report = dict(change=item.change, original_relation=item.original_relation, scope=v.scope,
                           verification=dict(tested_commit=v.tested_commit, tested_patch_sha256=v.tested_patch_sha256,
                                             execution=v.execution, command=v.command, baseline=v.baseline.model_dump(),
@@ -400,7 +461,7 @@ def compile_contribution(packet, credit, *, trusted_repos=None):
                            decision='not-recorded', limitations=item.limitations)
             entities.append(dict(id=identity, kind='candidate', scope=v.scope, evidence=[ref], details=details))
             link('includes', ('case',case_id), ('candidate',identity), v.scope, ref)
-            link('addresses', ('candidate',identity), ('issue',f'{packet.id}-{issue.id}'), v.scope, ref)
+            link('addresses', ('candidate',identity), ('issue',item_identity(issue.id)), v.scope, ref)
     primary = next(item for item in packet.items if not isinstance(item, PatchCandidate))
     model = primary.model.name if isinstance(primary, Evaluation) else (
         primary.subject.name if isinstance(primary.subject, ModelSubject) else None)

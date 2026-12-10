@@ -15,6 +15,7 @@ for this case. It does not define the execution procedure.
 | `background-run` = `allow` | Authorizes [bounded continuation](../../precision-compare/references/automation.md#bind-and-run) of the same case in the granted resources, using a platform-approved supervisor or queue. It does not grant more resources, unbounded retries, or permission to send a contribution. |
 | `extra-limits` | Apply any narrower operator restrictions together with platform, queue, network and budget limits. If no extra time cap is given, use applicable platform limits and the workflow's bounded execution; do not demand a new user cap just to start an otherwise authorized run. |
 | `evidence-transfer` | If explicitly filled, apply only the stated fields and destinations and the minimal exchange rules below. An empty field grants no private transfer. This never grants submission consent. |
+| `community_contribution` attributes | Record `review_requested`, `patch_pr_draft` (`required_on_library_defect`), `contribution_decisions` (`required_on_diagnosis`), and `upstream_filing` (`maintainers_only`) verbatim in `request.json`. None of these grants sending consent. |
 
 An empty runtime grant adds no permission; a separate explicit grant still
 applies within its scope. Establish no new authorization from a preparation-only
@@ -57,7 +58,7 @@ prompt. Preserve settled grants and restrictions on resume; recheck only changes
     </original_contract>
     <community_contribution>
       <default>Local delivery. Do not treat the task, handoff or optimization choice as a request to share.</default>
-      <fields when="user requests community review">review_requested=true. A request for a preview does not authorize a send.</fields>
+      <fields when="user requests community review">review_requested=true; carry dispatch contract attributes patch_pr_draft (required_on_library_defect), contribution_decisions (required_on_diagnosis), and upstream_filing (maintainers_only) when present. A request for a preview does not authorize a send, but closing the case requires resolving community_contribution (receipt or community_local_only reason).</fields>
       <fields when="user approves or declines the exact draft">consent (share or decline), attribution_mode, attribution_name, confirmed_at, reviewed_draft_sha256 and destination when sharing.</fields>
       <route when="no choice">Leave consent unset and deliver locally. Do not ask during request confirmation.</route>
     </community_contribution>

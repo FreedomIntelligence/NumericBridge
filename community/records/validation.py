@@ -135,6 +135,22 @@ def validate_evaluations(site):
         model_facets(record['model'])
         if record['acceptance'] is not None and not isinstance(record['acceptance'], (str, dict)):
             raise ValueError('Invalid numerical acceptance')
+        if 'execution_mode' in record and record['execution_mode'] not in ('stock', 'patched', 'operator_policy'):
+            raise ValueError('Invalid evaluation execution_mode')
+        if 'baseline' in record:
+            baseline = record['baseline']
+            if (not isinstance(baseline, dict)
+                    or baseline.get('verdict') not in ('fail', 'noise_limited', 'not_run')
+                    or not isinstance(baseline.get('summary'), str) or not baseline['summary'].strip()
+                    or not isinstance(baseline.get('metrics', []), list)):
+                raise ValueError('Invalid evaluation baseline')
+            if baseline['verdict'] in ('fail', 'noise_limited') and not baseline.get('metrics'):
+                raise ValueError('Evaluation baseline fail/noise_limited requires metrics')
+            base_metrics = set()
+            for metric in baseline.get('metrics', []):
+                if not isinstance(metric, dict) or not metric.get('unit') or not finite(metric.get('value')):
+                    raise ValueError('Invalid evaluation baseline metric')
+                slug(metric.get('id'), base_metrics)
         validate_recommendation_eligible(record)
         for key in ('common', 'differences', 'notes'):
             if not isinstance(record[key], list) or any(not isinstance(x, str) or not x.strip() for x in record[key]):

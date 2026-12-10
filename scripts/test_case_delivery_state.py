@@ -613,6 +613,80 @@ class CaseDeliveryTests(unittest.TestCase):
             self.assertEqual(cli('template', path, '--with-delivery-summary').returncode, 2)
             self.assertEqual(path.read_bytes(), raw)
 
+    def test_dispatch_contribution_contract_gates_decisions_and_pr_binding(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'report.md').write_text('Full report\n')
+            patch_sha = '7' * 64
+            target_commit = 'a' * 40
+            baseline = acceptance(root, 'baseline', 1.1)
+            repaired = acceptance(root, 'repaired', 1.005, change=patch_sha)
+            focused = focused_report(root, patch_sha)
+            request = dict(
+                repair_request(),
+                failure_policy='diagnose',
+                community_contribution=dict(
+                    review_requested=True,
+                    patch_pr_draft='required_on_library_defect',
+                    contribution_decisions='required_on_diagnosis',
+                    upstream_filing='maintainers_only',
+                ),
+            )
+            candidate = dict(
+                id='fix-conv', focused='pass', original_relation='verified_fix',
+                evidence=[focused], focused_report=focused,
+                base_sha256='e' * 64, target_commit=target_commit, patch_sha256=patch_sha,
+                original_workload=repaired,
+            )
+            draft_sha = '8' * 64
+            empty_receipt = dict(
+                review_state='pending_review',
+                receipt_binding=dict(schema_version=1, destination=DESTINATION, draft_sha256=draft_sha,
+                                     receipt_id=f'submission-{draft_sha}', candidates=[]),
+            )
+            bound_receipt = dict(
+                review_state='pending_review',
+                receipt_binding=dict(schema_version=1, destination=DESTINATION, draft_sha256=draft_sha,
+                                     receipt_id=f'submission-{draft_sha}',
+                                     candidates=[dict(candidate_id='fix-conv', target_commit=target_commit,
+                                                      patch_sha256=patch_sha, tested_commit=target_commit,
+                                                      tested_patch_sha256=patch_sha)]),
+            )
+            summary = dict(
+                schema_version=1,
+                original=dict(repaired, baseline=baseline),
+                delivery=dict(outcome='acceptance_restored', candidate_id='fix-conv', evidence=[repaired['evidence'][0]]),
+                candidates=[candidate],
+                community=[empty_receipt],
+            )
+            state = dict(
+                template(),
+                status='done', stage='delivery', next_action=None,
+                failure_policy='diagnose', completion_goal=REPAIR_GOAL,
+                delivery='report.md', delivery_summary=summary, community_draft_sha256=draft_sha,
+            )
+            # 1. review_requested=True blocks closing at delivery stage without resolving community_contribution
+            self.assertInvalid(state, 'requires resolving the community_contribution stage', request=request, case_dir=root)
+            # 2. contribution_decisions=required_on_diagnosis blocks acceptance_restored without audited decisions file
+            state['stage'] = 'community_contribution'
+            self.assertInvalid(state, 'requires audited contribution-decisions.json', request=request, case_dir=root)
+            decisions_path = root / 'result' / 'contribution-decisions.json'
+            decisions_path.parent.mkdir()
+            decisions_doc = dict(
+                kind='contribution-decisions', schema_version=1, case='fix-conv',
+                decisions=[dict(hypothesis='H1', ownership='library_defect', decision='pr_draft_main', reason='still_present')],
+                audit=dict(status='incomplete', problems=['missing draft']),
+            )
+            decisions_path.write_text(json.dumps(decisions_doc))
+            self.assertInvalid(state, 'must pass diagnosis_state.py audit', request=request, case_dir=root)
+            # 3. Audited pr_draft_main blocks an empty-candidate receipt when patch_pr_draft=required_on_library_defect
+            decisions_doc['audit'] = dict(status='ok', problems=[])
+            decisions_path.write_text(json.dumps(decisions_doc))
+            self.assertInvalid(state, 'requires at least one bound PatchCandidate in the receipt', request=request, case_dir=root)
+            # 4. Binding the patched candidate in the receipt satisfies every gate
+            summary['community'] = [bound_receipt]
+            self.assertEqual(validate(state, request=request, case_dir=root), dict(status='ok', problems=[]))
+
 
 if __name__ == '__main__':
     unittest.main()

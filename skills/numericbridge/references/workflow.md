@@ -199,7 +199,7 @@ Methods: [checkpoint validator](../../precision-compare/scripts/case_state.py), 
 <stage id="delivery">
   <entry>Reconcile jobs and evidence against the request. Keep in_progress while required work can run or jobs remain.</entry>
   <audit when="diagnosis entered">Record decisions and blockers. Run diagnosis_state.py audit.</audit>
-  <output when="diagnosis entered" file="result/contribution-decisions.json">Contribution decisions.</output>
+  <output when="diagnosis entered" file="result/contribution-decisions.json">Contribution decisions. Link in delivery_summary.delivery.contribution_decisions when contribution_decisions=required_on_diagnosis.</output>
   <audit when="no diagnosis">Report N/A. Do not create an empty diagnosis.</audit>
   <outcome when="pass or gap after numerical failure">
     <changed>acceptance_restored</changed>
@@ -231,10 +231,10 @@ Methods: [submission guide](../../precision-compare/references/community-records
   <route when="declined or nothing shareable">Keep local. Do not ask again.</route>
   <check tool="community_contribution_capabilities">Public accepts new anonymous drafts. Named credit requires authenticated intake.</check>
   <check tool="check_contribution_catalog">Use the official catalog resolved by the local contribution tool. Never ask the contributor for archives, paths or checksums. Do not use a search index or stale workspace as a validation baseline.</check>
-  <prepare tool="prepare_contribution">Scan private identifiers. Review public and maintainer-only contents.</prepare>
+  <prepare tool="prepare_contribution">Scan private identifiers. Review public and maintainer-only contents. Set execution_mode (stock, patched, or operator_policy) and supply structured baseline fail/not_run data whenever execution_mode is not stock. Every confirmed-defect issue requires a matching patch_candidate (rendered with NumericBridge's unverified_default PR draft when no local upstream Git clone is configured) or an explicit contribution_decision (fixed_upstream with fixed_in, or record_only with reason).</prepare>
   <resume when="legacy catalog blocker or local MCP not mounted">From a verified current tooling checkout run python -B -m community.contribution_resume --case-dir CASE --drafts PRIVATE_DRAFTS. It validates the old delivery and makes a local preview only, without replacing the case's tested identity. Treat setup_required, catalog_unavailable and preview_ready/awaiting_consent as different states. Never reconstruct a send from an unverified receipt or repeat the evaluation.</resume>
   <route when="catalog_unavailable">Preserve the local result and sanitized draft source, record the error and contribution resume action, and report the blocker. Do not ask the user to choose local-only just because the service is unavailable. Retry preparation on resume without rerunning evaluation.</route>
-  <check when="patch">Verify the pinned target template and exact tested diff.</check>
+  <check when="patch">Inspect the pinned target template and exact tested diff; without a local upstream clone, use the unverified_default slots and ensure every required pr_draft_main or backport_draft candidate is bound in the receipt.</check>
   <record>Save community_draft_sha256 for the current preview. After edits, prepare and review a new draft.</record>
   <route when="intake or validation blocked">Keep the draft local. Report the blocker; do not bypass validation.</route>
   <send tool="submit_community">Use the reviewed draft ID and SHA. Pass consent_record or offer client confirmation once.</send>

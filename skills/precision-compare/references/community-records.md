@@ -6,15 +6,15 @@ Archive measurements, not raw outputs. Use [the contribution workflow](../../num
 
 | Item | Submit |
 |---|---|
-| Evaluation (including PASS) | Model revision, workload, both sides' hardware/library versions and settings, summary metrics with units, actual/expected coverage, criterion and verdict. With no defect, submit the evaluation alone. |
-| Issue | Measured setup, trigger, expected/observed behavior and classification. No patch required. |
+| Evaluation (including PASS) | Model revision, workload, concise platform hardware names (put SKU/memory/PCI IDs in `settings`), library versions and settings, `execution_mode` (`stock`, `patched`, or `operator_policy`), structured `baseline` (`fail`/`noise_limited` with metrics, or `not_run` with reason) whenever `execution_mode != "stock"`, summary metrics with units, actual/expected coverage, criterion and verdict. With no defect, submit the evaluation alone. |
+| Issue | Measured setup, trigger, expected/observed behavior and classification. For `confirmed-defect`, include a matching `patch_candidate` or an explicit `contribution_decision` (`fixed_upstream` with `fixed_in`, or `record_only` with `reason`). |
 | Patch | At least one measured `{id, before, after, unit}` pair for the issue under the same workload, configuration and metric definition. Use the relevant metric, e.g. numerical error, failed runs or completion rate. |
 
 Every patch needs a focused red/green result, coverage and the exact tested base and diff digest. Label the scope (operator, component or end-to-end). **A focused pass never changes original acceptance.** Include a minimal public reproducer or public evidence link. Keep raw logits, tensors, private inputs, full logs and environment receipts local.
 
 ## Prepare and inspect
 
-Use `prepare_contribution` for new evaluations, issues and tested patches. The tool builds the catalog records. For a patch, inspect the merged target with `inspect_upstream_pr_template`; follow its slot order and leave unrun checks pending. Untrusted targets block preparation. Only maintainers receive the diff and PR draft (`preview.review_evidence`); only `preview.additions` is eligible for publication.
+Use `prepare_contribution` for new evaluations, issues and tested patches. The tool builds the catalog records. For a patch, inspect the target with `inspect_upstream_pr_template`; when a trusted local upstream clone is configured, follow its slot order and leave unrun checks pending, and when no local upstream clone is configured, `prepare_contribution` renders an `unverified_default` PR draft using the standard four sections for maintainer review. Only maintainers receive the diff and PR draft (`preview.review_evidence`); only `preview.additions` is eligible for publication.
 
 ## Operator variants
 

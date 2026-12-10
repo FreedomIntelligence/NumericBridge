@@ -397,6 +397,60 @@ class TypedContributionTests(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue((root / 'inbox' / (send.structured_content['receipt_id'] + '.json')).is_file())
                     tasks.cancel_scope.cancel()
 
+    def test_strict_execution_mode_baseline_issue_decision_and_hardware_contracts(self):
+        from pydantic import ValidationError
+        from community.contribution_input import compile_contribution
+
+        commit = 'a' * 40
+        base = packet(commit)
+        # 1. Non-stock evaluation without baseline fails closed
+        patched_only = deepcopy(base)
+        patched_only['items'] = [patched_only['items'][0]]
+        patched_only['items'][0]['execution_mode'] = 'patched'
+        with self.assertRaises(ValidationError):
+            compile_contribution(patched_only, {'mode': 'anonymous'})
+        # 2. Stock evaluation with baseline fails closed
+        stock_with_base = deepcopy(patched_only)
+        stock_with_base['items'][0]['execution_mode'] = 'stock'
+        stock_with_base['items'][0]['baseline'] = {'verdict': 'not_run', 'summary': 'Crashed on import'}
+        with self.assertRaises(ValidationError):
+            compile_contribution(stock_with_base, {'mode': 'anonymous'})
+        # 3. Baseline fail requires at least one metric; not_run allows empty metrics
+        bad_fail_base = deepcopy(patched_only)
+        bad_fail_base['items'][0]['baseline'] = {'verdict': 'fail', 'summary': 'Failed MAE', 'metrics': []}
+        with self.assertRaises(ValidationError):
+            compile_contribution(bad_fail_base, {'mode': 'anonymous'})
+        ok_not_run = deepcopy(patched_only)
+        ok_not_run['items'][0]['id'] = ok_not_run['id']  # same slug should not double-prefix
+        ok_not_run['items'][0]['baseline'] = {'verdict': 'not_run', 'summary': 'Import crashed on Ascend'}
+        additions, _ = compile_contribution(ok_not_run, {'mode': 'anonymous'})
+        ev = additions['evaluations']['evaluations'][0]
+        self.assertEqual(ev['id'], ok_not_run['id'])
+        self.assertEqual(ev['execution_mode'], 'patched')
+        self.assertEqual(ev['baseline']['verdict'], 'not_run')
+        # 4. Confirmed-defect issue without PatchCandidate requires explicit contribution_decision
+        issue_no_patch = deepcopy(base)
+        issue_no_patch['items'] = issue_no_patch['items'][:2]
+        with self.assertRaises(ValidationError):
+            compile_contribution(issue_no_patch, {'mode': 'anonymous'})
+        bad_fixed = deepcopy(issue_no_patch)
+        bad_fixed['items'][1]['contribution_decision'] = {'decision': 'fixed_upstream', 'reason': 'Fixed in newer release'}
+        with self.assertRaises(ValidationError):
+            compile_contribution(bad_fixed, {'mode': 'anonymous'})
+        ok_fixed = deepcopy(issue_no_patch)
+        ok_fixed['items'][1]['contribution_decision'] = {'decision': 'fixed_upstream', 'fixed_in': 'v0.5.17',
+                                                         'reason': 'Causal mask fix shipped in v0.5.17'}
+        additions, _ = compile_contribution(ok_fixed, {'mode': 'anonymous'})
+        issue_slug = ok_fixed['items'][1]['id']
+        issue_ev = additions['evidence'][f'evidence/submissions/fixture-{issue_slug}.json']
+        self.assertEqual(issue_ev['contribution_decision']['fixed_in'], 'v0.5.17')
+        # 5. Verbose hardware spec dumps are rejected in Side.hardware
+        noisy_hw = deepcopy(patched_only)
+        noisy_hw['items'][0]['execution_mode'] = 'stock'
+        noisy_hw['items'][0]['sides'][0]['hardware'] = 'NVIDIA H20Z / 132 SM / 143771 MiB / PCI ID 0x232C10DE'
+        with self.assertRaises(ValidationError):
+            compile_contribution(noisy_hw, {'mode': 'anonymous'})
+
 
 if __name__ == '__main__':
     unittest.main()
