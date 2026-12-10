@@ -105,7 +105,8 @@ def create_server(submissions: Submissions, intake: IntakeClient | None = None) 
         try:
             result = await asyncio.to_thread(inspect_template, repository=target.repository,
                 base_branch=target.base_branch, target_commit=target.commit,
-                template_path=target.template_path, trusted_repos=trusted_repos)
+                template_path=target.template_path, trusted_repos=trusted_repos,
+                allow_unverified_default=True)
             return dict(status='ok', **result)
         except (OSError, ValueError) as error:
             return dict(status='invalid', findings=[str(error)])

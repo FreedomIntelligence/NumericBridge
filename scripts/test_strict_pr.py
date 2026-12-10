@@ -240,6 +240,36 @@ class StrictPRTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'owner/repo'):
             load_registry(config)
 
+    def test_unverified_default_allows_missing_clone_without_claiming_template_verification(self):
+        metadata = inspect_template(repository=SLUG, target_commit=self.commit, trusted_repos={},
+                                    base_branch='main', allow_unverified_default=True)
+        self.assertEqual(metadata['format_status'], 'unverified_default')
+        self.assertEqual(metadata['template_proof'], dict(target_commit=self.commit, path=None,
+                                                          sha256=None, source='numericbridge_default'))
+        self.assertEqual([s['heading'] for s in metadata['slots']], ['Problem', 'Change', 'Validation', 'Patch'])
+        draft = self.render(trusted_repos={}, allow_unverified_default=True,
+                            section_contents=['A problem.', 'A change.', 'A validation.', 'A patch.'])
+        self.assertEqual(draft['format_status'], 'unverified_default')
+        self.assertTrue(draft['fallback_used'])
+        self.assertFalse(draft['contribution_requirements']['checked'])
+        self.assertTrue({'template_body', 'upstream_checklist', 'human_review'} <= set(draft['pending_checks']))
+        self.assertEqual([line for line in draft['body_markdown'].splitlines() if line.startswith('#')],
+                         ['## Problem', '## Change', '## Validation', '## Patch'])
+        self.assertEqual(verify_pr(draft, attribution=ANONYMOUS, trusted_repos={}), draft)
+        self.assertEqual(verify_pr(draft, attribution=ANONYMOUS, trusted_repos=self.registry), draft)
+        for updates in (dict(body_markdown=draft['body_markdown'] + '\nTampered.'),
+                        dict(format_status='verified'),
+                        dict(contribution_requirements=draft['contribution_requirements'] | {'checked': True}),
+                        dict(pending_checks=['human_review'])):
+            with self.subTest(updates=updates), self.assertRaises(ValueError):
+                verify_pr(draft | updates, attribution=ANONYMOUS, trusted_repos={})
+        with self.assertRaisesRegex(ValueError, 'valid short Git branch'):
+            inspect_template(repository=SLUG, target_commit=self.commit, trusted_repos={},
+                             base_branch='refs/pull/1/head', allow_unverified_default=True)
+        with self.assertRaisesRegex(ValueError, 'configured trusted offline'):
+            inspect_template(repository=SLUG, target_commit=self.commit, trusted_repos={},
+                             base_branch='main', template_path=TEMPLATE, allow_unverified_default=True)
+
 
 if __name__ == '__main__':
     unittest.main()

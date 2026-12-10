@@ -337,6 +337,66 @@ class TypedContributionTests(unittest.IsolatedAsyncioTestCase):
                             self.assertNotIn('body_markdown', (site/'evidence/submissions/fixture-fix.json').read_text())
                     tasks.cancel_scope.cancel()
 
+    async def test_typed_mcp_roundtrip_allows_patch_pr_draft_without_local_upstream_clone(self):
+        with TemporaryDirectory(prefix='numericbridge-unverified-pr-') as root:
+            root = Path(root).resolve()
+            commit = 'a' * 40
+            code = root / 'code'
+            code_commit = git_fixture(code)
+            git(code, 'update-ref', 'refs/remotes/origin/main', code_commit)
+            catalog = root / 'catalog'
+            snapshot(catalog)
+            request = root / 'request.json'
+            request.write_text(json.dumps({'community_contribution': {'consent': 'share', 'attribution_mode': 'anonymous',
+                                                                      'confirmed_at': '2026-01-01T00:00:00Z'}}))
+            drafts = Submissions(code, root / 'drafts', destination=PUBLIC, catalog_site=catalog, trusted_repos={})
+            inbox = Inbox(code, root / 'inbox', catalog_site=catalog, trusted_repos={})
+            intake = Mock(url=PUBLIC, token_file=None)
+            app = TestClient(create_app(inbox, TOKEN, public_url=PUBLIC, public_status_key='test-signature-2026'))
+            self.addCleanup(app.close)
+
+            def post(document, digest):
+                raw = encode(document, compact=True)
+                self.assertEqual(sha256(raw).hexdigest(), digest)
+                response = app.post('/v1/public-submissions', content=raw,
+                                    headers={'content-type': 'application/json', 'x-draft-sha256': digest})
+                self.assertIn(response.status_code, (200, 201), response.text)
+                return response.json()
+
+            intake.send.side_effect = post
+            server = create_server(drafts, intake)._lowlevel_server
+            async with create_client_server_memory_streams() as (client_streams, server_streams):
+                async with anyio.create_task_group() as tasks:
+                    tasks.start_soon(server.run, *server_streams, server.create_initialization_options())
+                    async with ClientSession(*client_streams) as client:
+                        await client.initialize()
+                        data = packet(commit)
+                        inspected = await client.call_tool('inspect_upstream_pr_template', {'target': data['items'][2]['target']})
+                        self.assertEqual(inspected.structured_content['status'], 'ok')
+                        self.assertEqual(inspected.structured_content['format_status'], 'unverified_default')
+                        result = await client.call_tool('prepare_contribution', {'contribution': data})
+                        self.assertFalse(result.is_error, result.content)
+                        ready = result.structured_content
+                        self.assertEqual(ready['status'], 'ready', ready)
+                        wire = ready['preview']
+                        pr = wire['review_evidence']['review/fixture-fix.json']['upstream_pr_draft']
+                        self.assertEqual(pr['format_status'], 'unverified_default')
+                        self.assertFalse(pr['contribution_requirements']['checked'])
+                        self.assertTrue({'template_body', 'upstream_checklist', 'human_review'} <= set(pr['pending_checks']))
+                        self.assertIn('## Problem', pr['body_markdown'])
+                        self.assertIn('| mismatch | 1 | 0 | slot |', pr['body_markdown'])
+                        tampered = deepcopy(wire)
+                        tampered['review_evidence']['review/fixture-fix.json']['upstream_pr_draft']['body_markdown'] += '\nEdited.'
+                        tampered_bytes = encode(tampered, compact=True)
+                        refused = app.post('/v1/public-submissions', content=tampered_bytes, headers={
+                            'content-type': 'application/json', 'x-draft-sha256': sha256(tampered_bytes).hexdigest()})
+                        self.assertEqual(refused.status_code, 422)
+                        send = await client.call_tool('submit_community', {
+                            'draft_id': ready['draft_id'], 'draft_sha256': ready['draft_sha256'], 'consent_record': str(request)})
+                        self.assertEqual(send.structured_content.get('status'), 'received', send.structured_content)
+                        self.assertTrue((root / 'inbox' / (send.structured_content['receipt_id'] + '.json')).is_file())
+                    tasks.cancel_scope.cancel()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -45,6 +45,16 @@ _SOURCE_KEYS = {'repository', 'base_branch', 'target_commit', 'title', 'template
 _SCOPE = ['community_site', 'community_pr', 'upstream_pr']
 _MAX_TEMPLATE = 128 * 1024
 _MAX_SECTION = 128 * 1024
+_BRANCH_BAD = re.compile(r'[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//|/$|^\.|/\.|\.lock$|\.lock/')
+_UNVERIFIED_REASON = ('No trusted offline upstream repository configured; '
+                      'rendered with NumericBridge default template for maintainer review.')
+
+
+def _valid_branch_name(base_branch):
+    return (isinstance(base_branch, str) and bool(base_branch)
+            and not base_branch.startswith(('-', '/', 'refs/'))
+            and not base_branch.endswith('.')
+            and not _BRANCH_BAD.search(base_branch))
 
 
 def _slug(value):
@@ -270,7 +280,23 @@ def _checklist_only(section):
     return bool(lines) and all(_CHECKBOX.fullmatch(line) for line in lines)
 
 
-def _inspect(*, repository, target_commit, template_path, trusted_repos, base_branch):
+def _inspect(*, repository, target_commit, template_path, trusted_repos, base_branch,
+             allow_unverified_default=False):
+    if allow_unverified_default and (not isinstance(trusted_repos, Mapping) or repository not in trusted_repos):
+        _slug(repository)
+        if not isinstance(target_commit, str) or not COMMIT.fullmatch(target_commit):
+            raise ValueError('target_commit must be a full lowercase Git object ID')
+        if base_branch is not None and not _valid_branch_name(base_branch):
+            raise ValueError('base_branch must be a valid short Git branch name')
+        if template_path is not None:
+            raise ValueError('template_path requires a configured trusted offline upstream repository')
+        proof = dict(target_commit=target_commit, path=None, sha256=None, source='numericbridge_default')
+        sections = [dict(index=i, level=2, heading=title, line=f'## {title}', fixed=[])
+                    for i, title in enumerate(DEFAULT_HEADINGS)]
+        return dict(format_status='unverified_default', template_proof=proof, manual_reason=_UNVERIFIED_REASON,
+                    slots=[{k: s[k] for k in ('index', 'level', 'heading')} for s in sections], checklist=[],
+                    checklist_only_slots=[], guidance_urls=[], guidance_warnings=[], human_test=False, dco=False,
+                    issue_link=False), sections, []
     repo = _target(repository, target_commit, trusted_repos, base_branch)
     if template_path is not None and (not isinstance(template_path, str) or not template_path or '\x00' in template_path):
         raise ValueError('template_path must select an official template at target_commit')
@@ -323,10 +349,12 @@ def _inspect(*, repository, target_commit, template_path, trusted_repos, base_br
                 guidance_urls=urls, guidance_warnings=warnings, human_test=human_test, dco=dco, issue_link=issue_link), sections, preamble
 
 
-def inspect_template(*, repository, target_commit, template_path=None, trusted_repos, base_branch=None):
+def inspect_template(*, repository, target_commit, template_path=None, trusted_repos, base_branch=None,
+                     allow_unverified_default=False):
     """Return public-safe template identity, slots, checklist and format/origin diagnostics."""
     return _inspect(repository=repository, target_commit=target_commit, template_path=template_path,
-                    trusted_repos=trusted_repos, base_branch=base_branch)[0]
+                    trusted_repos=trusted_repos, base_branch=base_branch,
+                    allow_unverified_default=allow_unverified_default)[0]
 
 
 def _credit(attribution):
@@ -433,7 +461,7 @@ def _claim_consistency(checks, contents):
 
 
 def render_pr(*, repository, base_branch, target_commit, title, template_path=None,
-              section_contents, checks, attribution, trusted_repos):
+              section_contents, checks, attribution, trusted_repos, allow_unverified_default=False):
     """Build one strict draft; section_contents are indexed in inspect_template order."""
     if (not isinstance(title, str) or not title.strip() or title.strip() != title or len(title) > 120
             or any(ord(c) < 32 or ord(c) == 127 for c in title) or _has_placeholder(title)
@@ -444,7 +472,8 @@ def render_pr(*, repository, base_branch, target_commit, title, template_path=No
     credit = _credit(attribution)
     metadata, sections, preamble = _inspect(repository=repository, target_commit=target_commit,
                                             template_path=template_path, trusted_repos=trusted_repos,
-                                            base_branch=base_branch)
+                                            base_branch=base_branch,
+                                            allow_unverified_default=allow_unverified_default)
     proof = metadata['template_proof']
     clean = _checks(checks, metadata, repository)
     pending = [name for name in _CHECK_ORDER if name in clean and clean[name]['status'] in ('failed', 'pending')]
@@ -465,7 +494,9 @@ def render_pr(*, repository, base_branch, target_commit, title, template_path=No
             parts.append('\n\n'.join(part for part in (section['line'], content, fixed) if part))
         parts.append(_footer(credit))
         body = '\n\n'.join(part for part in parts if part) + '\n'
-    if metadata['format_status'] == 'manual_review' or metadata['checklist']:
+    if metadata['format_status'] == 'unverified_default':
+        pending.extend(('template_body', 'upstream_checklist'))
+    elif metadata['format_status'] == 'manual_review' or metadata['checklist']:
         pending.append('upstream_checklist')
     source = dict(repository=repository, base_branch=base_branch, target_commit=target_commit, title=title,
                   template_path=proof['path'], section_contents=contents, checks=clean)
@@ -474,7 +505,8 @@ def render_pr(*, repository, base_branch, target_commit, title, template_path=No
                 base_branch=base_branch, title=title, body_markdown=body, guidance_urls=metadata['guidance_urls'],
                 pending_checks=pending, template_source=proof['source'],
                 fallback_used=proof['source'] == 'numericbridge_default',
-                contribution_requirements=dict(commit=target_commit, ref=base_branch, checked=True,
+                contribution_requirements=dict(commit=target_commit, ref=base_branch,
+                                               checked=metadata['format_status'] != 'unverified_default',
                                                template_headings=[s['heading'] for s in metadata['slots']],
                                                 requires_dco=metadata['dco'], requires_checklist=bool(metadata['checklist']),
                                                requires_issue_link=metadata['issue_link'],
@@ -487,7 +519,10 @@ def verify_pr(document, *, attribution, trusted_repos):
     source = document.get('source') if isinstance(document, dict) else None
     if not isinstance(source, dict) or set(source) != _SOURCE_KEYS:
         raise ValueError('Strict PR verification requires the complete structured source')
-    expected = render_pr(**source, attribution=attribution, trusted_repos=trusted_repos)
+    if document.get('format_status') == 'unverified_default':
+        expected = render_pr(**source, attribution=attribution, trusted_repos={}, allow_unverified_default=True)
+    else:
+        expected = render_pr(**source, attribution=attribution, trusted_repos=trusted_repos)
     # Python equality treats e.g. True and 1 as equal; compare exact JSON types.
     try:
         canonical = lambda value: json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False)

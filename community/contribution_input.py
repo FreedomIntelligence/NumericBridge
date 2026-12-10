@@ -291,7 +291,7 @@ def _pr_attachment(candidate, issue, credit, trusted_repos):
                    tested_commit=candidate.verification.tested_commit,
                    tested_patch_sha256=candidate.verification.tested_patch_sha256)
     args = dict(repository=target.repository, target_commit=target.commit, template_path=target.template_path,
-                trusted_repos=trusted_repos)
+                trusted_repos=trusted_repos, allow_unverified_default=True)
     template = inspect_template(**args, base_branch=target.base_branch)
     v = candidate.verification
     exact = (v.tested_commit, v.tested_patch_sha256) == (target.commit, version['patch_sha256'])
@@ -317,7 +317,7 @@ def _pr_attachment(candidate, issue, credit, trusted_repos):
                          f'**Tested diff SHA-256:** `{v.tested_patch_sha256}`.\n\n'
                          f'**Native on target:** {"Verified in this scope" if native_on_target else "Pending"}.'))
     contents = None
-    if template['format_status'] == 'verified':
+    if template['format_status'] in ('verified', 'unverified_default'):
         rows = candidate.template_slots
         if rows is None and template['template_proof']['source'] == 'numericbridge_default':
             rows = [TemplateSlot(sections=[key]) for key in blocks]
