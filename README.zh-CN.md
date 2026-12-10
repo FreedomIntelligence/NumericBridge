@@ -21,7 +21,7 @@ NumericBridge 用于对比、诊断和修复推理、训练与强化学习（RL�
 
 ## 框架概览
 
-![以目标配置为起点，依次进行数值对比、问题诊断、修复优化和回归测试。工作流参考社区知识库，交付适配实现、运行配置和验证报告。](https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/a107784e5271dd54d7e4a8d2e7a2bec7e675855a/assets/overview.zh-CN.drawio.svg)
+![NumericBridge 依次进行数值对比、问题诊断和修复优化，通过迭代验证检查修复效果，交付适配实现、运行配置和修复摘要。](docs/images/numericbridge-workflow.webp)
 
 工作流在原生环境准备、精度对比、问题诊断和原任务复验之间复用已确认的配置与证据。
 

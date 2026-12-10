@@ -21,7 +21,7 @@ NumericBridge helps compare, diagnose and repair numerical differences across in
 
 ## Framework overview
 
-![An example target setup feeds numerical comparison, issue diagnosis, repair and optimization, and regression testing. The workflow draws on the community knowledge base and delivers an adapted implementation, runtime configuration and validation report.](https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/cdeb05f20944d4985c9ad197b0807a98f1459dc4/assets/overview.drawio.svg)
+![NumericBridge compares numerical results, diagnoses issues, and repairs and optimizes the implementation. An iterative verification loop checks the fixes. Deliverables include the adapted implementation, runtime configuration, and a repair summary.](docs/images/numericbridge-workflow.webp)
 
 The workflow reuses the confirmed setup and evidence across native preparation, precision comparison, diagnosis, and original-workload verification.
 
