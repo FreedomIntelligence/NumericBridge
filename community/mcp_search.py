@@ -16,8 +16,9 @@ DEFAULT_INDEX = Path(__file__).resolve().parent / 'site' / 'data' / 'search-inde
 LOOPBACK_HOSTS = ('127.0.0.1', 'localhost', '::1')
 LookupText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True,
                                               min_length=1, max_length=1000)]
-PageSize = Annotated[int, Field(strict=True, ge=1, le=20)]
+PageSize = Annotated[int, Field(strict=True, ge=1, le=100)]
 PageOffset = Annotated[int, Field(strict=True, ge=0, le=100000)]
+RelatedLimit = Annotated[int, Field(strict=True, ge=0, le=20)]
 
 
 def create_server(index_path: Path = DEFAULT_INDEX, *, index_sha256: str | None = None) -> MCPServer:
@@ -31,6 +32,7 @@ def create_server(index_path: Path = DEFAULT_INDEX, *, index_sha256: str | None 
 def register_search(server: MCPServer, index_path: Path, *, index_sha256: str | None = None) -> None:
     index, receipt = load_index(index_path, index_sha256)
     index_identity = {key: receipt[key] for key in ('index_sha256', 'bytes')}
+    index_identity['transport'] = 'mcp'
 
     @server.tool(
         title='Search NumericBridge community',
@@ -45,23 +47,31 @@ def register_search(server: MCPServer, index_path: Path, *, index_sha256: str | 
         task: Literal['inference', 'sft', 'rl'],
         version: LookupText | None = None,
         model_size: LookupText | None = None,
+        query: LookupText | None = None,
         limit: PageSize = 20,
         offset: PageOffset = 0,
-        related_limit: Annotated[int, Field(ge=0, le=20)] = 5,
+        related_limit: RelatedLimit = 5,
+        allow_alternatives: bool = False,
+        include_workflows: bool = False,
     ) -> dict[str, Any]:
         """Search by target hardware, model, tested framework (library), and task.
 
-        Pass version only for a fixed framework version and model_size when
-        needed. Returns matching cases, issues, solutions and verification references,
-        supported stack recommendations, and the index identity. No match is
-        a normal result. Listed alternatives never replace a fixed version.
-        Without an exact match, `related` lists up to related_limit nearest cases
-        that differ in one field (for example another model of the same stack);
-        read their differences before reusing their issues or solutions.
+        Pass version only for a fixed framework version, model_size when needed,
+        and optional query keywords to filter matches. Returns the canonical
+        kind="community-search" document (aligned with scripts/community_search.py
+        and accepted directly by triage.py --community and case_state.py):
+        matching cases, issues, solutions and verification references, supported
+        stack recommendations, and the index identity. No match is a normal result.
+        Listed alternatives never replace a fixed version unless allow_alternatives
+        is explicitly true. Without an exact match, `related` lists up to
+        related_limit nearest cases that differ in one field (for example another
+        model of the same stack); read their differences before reusing their
+        issues or solutions.
         """
         request = dict(hardware=hardware, model=model, library=library, task=task,
-                       version=version, model_size=model_size)
-        result = search(index, request, limit=limit, offset=offset, related_limit=related_limit)
+                       version=version, model_size=model_size, query=query)
+        result = search(index, request, limit=limit, offset=offset, related_limit=related_limit,
+                        include_workflows=include_workflows, allow_alternatives=allow_alternatives)
         result['retrieval'] = index_identity.copy()
         return result
 

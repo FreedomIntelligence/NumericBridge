@@ -44,21 +44,23 @@ python -B -m community.mcp_search --index /path/to/search-index.json
 The local HTTP endpoint is `http://127.0.0.1:8769/mcp`; use `--transport stdio`
 for a local stdio test.
 
-The server exposes one tool, `search_community`. Its required arguments are
-`hardware`, `model`, `library` (the tested framework), and `task` (`inference`,
-`sft`, or `rl`). Optional filters are `version` and `model_size`; `limit` and
-`offset` page the case list. Example arguments:
+The server exposes one tool, `search_community`, aligned with `scripts/community_search.py`.
+Its required arguments are `hardware`, `model`, `library` (the tested framework), and `task`
+(`inference`, `sft`, or `rl`). Optional arguments are `version`, `model_size`, `query`,
+`limit` (1–100, default 20), `offset`, `related_limit` (0–20, default 5),
+`allow_alternatives` (default `false`), and `include_workflows` (default `false`). Example arguments:
 
 ```json
 {"hardware":"Ascend 910C","model":"Qwen3.5-9B-Base","library":"MindSpeed","task":"rl"}
 ```
 
-The structured result uses the shared search tool's versioned contract:
-`matches` contains case, issue, solution and verification references;
+The structured result uses the shared canonical `kind: "community-search"`, `schema_version: 1`
+contract (saveable directly as `community-search.json` for `triage.py --community` and
+`case_state.py`): `matches` contains case, issue, solution and verification references;
 `recommendation` is `null` when the evidence does not support a version
 combination for the request. `alternatives` can list evidenced versions of the
 same stack when the request pins another version. `no-records` is a successful
-empty lookup. `retrieval.index_sha256` identifies the snapshot.
+empty lookup. `retrieval` records `index_sha256`, `bytes`, and `transport: "mcp"`.
 The server reads the public search index at startup;
 restart after installing a new snapshot. Operators can set `--index` to a local
 snapshot and `--sha256` to its expected digest.

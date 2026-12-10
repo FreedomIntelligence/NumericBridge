@@ -133,6 +133,13 @@ def triage(acceptance, reports=(), community=None):
         if row['result'] == 'fail':
             _add(out, 'semantic mismatch: ' + row['name'], row,
                  EXACT.get(row['name'], 'locate the first differing exact quantity'), 'cpu', priority=-1)
+    if isinstance(community, dict) and 'matches' not in community:
+        for wrapper in ('structuredContent', 'structured_content'):
+            if isinstance(community.get(wrapper), dict):
+                community = community[wrapper]
+                break
+    if community is not None and not isinstance(community, dict):
+        raise ValueError('community search document must be a JSON object')
     for match in (community or {}).get('matches', []):
         category = str(match.get('category', ''))
         if any(k in category for k in ('repair', 'issue', 'investigation', 'solution')):

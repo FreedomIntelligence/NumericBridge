@@ -27,7 +27,11 @@ python scripts/triage.py --acceptance acceptance.json --report scores.json [--co
 python scripts/diagnosis_state.py init --state diagnosis.json --acceptance acceptance.json --triage triage.json
 python scripts/diagnosis_state.py next --state diagnosis.json
 python scripts/diagnosis_state.py record --state diagnosis.json --hypothesis H1 --label LABEL --finding TEXT --evidence PATH
+python scripts/diagnosis_state.py decide --state diagnosis.json --hypothesis H1 --ownership OWNER --decision DECISION --reason REASON [--operator-verdict operator-verdict.json]
+python scripts/diagnosis_state.py audit --state diagnosis.json --case-dir .
 ```
+
+`audit` rejects closing an upstream `library_defect` (`still_present` or `upstream.main=present`) as `record_only`/`no_action` and requires `--operator-verdict` for confirmed `numerical_policy` decisions. Pass `--case-dir` to verify draft, verdict and evidence files exist on disk.
 
 For a native failure, pass its run summary to triage with `--report` and use
 `--native-failure` to initialize the state instead of `--acceptance`.

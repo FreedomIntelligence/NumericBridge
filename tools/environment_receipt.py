@@ -14,18 +14,24 @@ import json
 import os
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 import subprocess
 
 _FIELDS = ('framework', 'plugin', 'runtime', 'driver', 'container')
+_OPTIONAL_FIELDS = ('hardware', 'source_state')
 _BACKENDS = ('cpu', 'cuda', 'cann', 'other')
 _COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 _VALUE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+!:/@-]{0,239}')
+_HARDWARE_VALUE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,79}')
+_HARDWARE_FORBIDDEN = re.compile(r'(?:\bpci\b|\bmib\b|\bgib\b|\bclassification\b|\bdevice\s+sku\b|/|\\|\n|\r)', re.IGNORECASE)
+_COMMIT = re.compile(r'[0-9a-f]{40}')
 _UNKNOWNS = {'unknown', 'n/a', 'none', 'null', 'not-applicable', 'not-recorded'}
 _SOURCES = {'framework': {'installed-distribution', 'native-evidence'},
             'plugin': {'installed-distribution', 'native-evidence'},
             'runtime': {'loaded-cuda-runtime-api', 'loaded-cann-library-path', 'native-evidence'},
             'driver': {'nvidia-smi-driver-query', 'ascend-driver-version-file', 'native-evidence'},
-            'container': {'launcher-image'}}
+            'container': {'launcher-image'},
+            'hardware': {'nvidia-smi-gpu-name', 'ascend-npu-smi-name', 'declared-hardware', 'native-evidence'}}
 
 
 def _entry(value=None, source=None, applies=True):
@@ -119,7 +125,68 @@ def _cann_driver():
         return None
 
 
-def collect_environment(backend, framework, *, plugin=None, no_plugin=False, container=None, bare_metal=False):
+def _hardware_entry(value=None, source=None, applies=True):
+    if not applies:
+        return {'status': 'not-applicable'}
+    if not isinstance(value, str):
+        return {'status': 'unknown'}
+    cleaned = ' '.join(value.strip().split())
+    if (not cleaned or cleaned.lower() in _UNKNOWNS
+            or not _HARDWARE_VALUE.fullmatch(cleaned) or _HARDWARE_FORBIDDEN.search(cleaned)):
+        return {'status': 'unknown'}
+    return {'status': 'observed', 'value': cleaned, 'source': source}
+
+
+def _cuda_hardware():
+    try:
+        report = subprocess.run(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'],
+                                capture_output=True, text=True, timeout=5, check=True)
+        names = [row.strip() for row in report.stdout.splitlines() if row.strip()]
+        unique = set(names)
+        if len(unique) == 1:
+            name = next(iter(unique))
+            return f'{len(names)}x {name}' if len(names) > 1 else name
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _source_state_for(name):
+    """Detect editable/local-git cleanliness for a distribution without leaking paths."""
+    try:
+        dist = importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return {'status': 'unknown'}
+    raw = dist.read_text('direct_url.json')
+    if not raw:
+        return {'status': 'installed_wheel', 'editable': False}
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        return {'status': 'unknown'}
+    editable = bool((info.get('dir_info') or {}).get('editable'))
+    url = info.get('url', '')
+    parsed = urlsplit(url)
+    if parsed.scheme != 'file' or not parsed.path:
+        return {'status': 'direct_url', 'editable': editable}
+    folder = Path(parsed.path)
+    if not folder.is_dir():
+        return {'status': 'local_dir', 'editable': editable}
+    state = {'status': 'local_dir', 'editable': editable}
+    try:
+        commit = subprocess.run(['git', '-C', str(folder), 'rev-parse', 'HEAD'],
+                                capture_output=True, text=True, timeout=5, check=True).stdout.strip().lower()
+        if _COMMIT.fullmatch(commit):
+            dirty = bool(subprocess.run(['git', '-C', str(folder), 'status', '--porcelain', '--untracked-files=no'],
+                                        capture_output=True, text=True, timeout=5, check=True).stdout.strip())
+            state.update(status='git_checkout', commit=commit, dirty=dirty)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass
+    return state
+
+
+def collect_environment(backend, framework, *, plugin=None, no_plugin=False, container=None, bare_metal=False,
+                        hardware=None, include_source_state=False):
     """Return an allowlisted receipt. Supply a container image ID from the launcher.
 
     Select no_plugin/bare_metal only when known. CANN versions are inferred
@@ -137,15 +204,48 @@ def collect_environment(backend, framework, *, plugin=None, no_plugin=False, con
     elif backend == 'cann':
         runtime = _entry(_cann_runtime(), 'loaded-cann-library-path')
         driver = _entry(_cann_driver(), 'ascend-driver-version-file')
-    return dict(schema_version=1, backend=backend, framework=_distribution(framework),
-                plugin=_distribution(plugin) if plugin else _entry(applies=not no_plugin),
-                runtime=runtime, driver=driver, container=_entry(container, 'launcher-image', not bare_metal))
+    receipt = dict(schema_version=1, backend=backend, framework=_distribution(framework),
+                   plugin=_distribution(plugin) if plugin else _entry(applies=not no_plugin),
+                   runtime=runtime, driver=driver, container=_entry(container, 'launcher-image', not bare_metal))
+    if hardware is not None:
+        hw_entry = _hardware_entry(hardware, 'declared-hardware')
+        if hw_entry['status'] != 'observed':
+            raise ValueError('hardware must be a short canonical platform label without device dumps or paths')
+        receipt['hardware'] = hw_entry
+    elif backend == 'cuda':
+        detected = _cuda_hardware()
+        if detected is not None:
+            hw_entry = _hardware_entry(detected, 'nvidia-smi-gpu-name')
+            if hw_entry['status'] == 'observed':
+                receipt['hardware'] = hw_entry
+    if include_source_state:
+        states = {'framework': _source_state_for(framework)}
+        if plugin:
+            states['plugin'] = _source_state_for(plugin)
+        receipt['source_state'] = states
+    return receipt
+
+
+def _validate_source_state(entry, label):
+    if not isinstance(entry, dict):
+        raise ValueError(f'invalid source_state entry: {label}')
+    status = entry.get('status')
+    if status not in ('unknown', 'installed_wheel', 'direct_url', 'local_dir', 'git_checkout'):
+        raise ValueError(f'invalid source_state status: {label}')
+    if 'editable' in entry and type(entry['editable']) is not bool:
+        raise ValueError(f'source_state editable must be boolean: {label}')
+    if status == 'git_checkout':
+        if not isinstance(entry.get('commit'), str) or not _COMMIT.fullmatch(entry['commit']):
+            raise ValueError(f'source_state git_checkout requires 40-char commit: {label}')
+        if type(entry.get('dirty')) is not bool:
+            raise ValueError(f'source_state git_checkout requires boolean dirty flag: {label}')
 
 
 def validate_receipt(receipt):
     """Validate the portable receipt, including receipts from native adapters."""
-    keys = {'schema_version', 'backend', *_FIELDS}
-    if (not isinstance(receipt, dict) or set(receipt) != keys
+    required = {'schema_version', 'backend', *_FIELDS}
+    allowed = required | set(_OPTIONAL_FIELDS)
+    if (not isinstance(receipt, dict) or not (required <= set(receipt) <= allowed)
             or type(receipt['schema_version']) is not int or receipt['schema_version'] != 1
             or receipt['backend'] not in _BACKENDS):
         raise ValueError('invalid environment receipt schema')
@@ -173,6 +273,23 @@ def validate_receipt(receipt):
                 or field == 'plugin' and 'name' in entry and status == 'not-applicable'
                 or field in ('runtime', 'driver') and (status == 'not-applicable') != (backend == 'cpu')):
             raise ValueError(f'invalid environment field state: {field}')
+    if 'hardware' in receipt:
+        entry = receipt['hardware']
+        if not isinstance(entry, dict) or entry.get('status') not in ('observed', 'unknown', 'not-applicable'):
+            raise ValueError('invalid environment field: hardware')
+        if entry['status'] == 'observed':
+            source = entry.get('source')
+            if (set(entry) != {'status', 'value', 'source'} or source not in _SOURCES['hardware']
+                    or _hardware_entry(entry.get('value'), source)['status'] != 'observed'):
+                raise ValueError('invalid environment observation: hardware')
+        elif set(entry) != {'status'}:
+            raise ValueError('invalid environment field state: hardware')
+    if 'source_state' in receipt:
+        states = receipt['source_state']
+        if not isinstance(states, dict) or not states or set(states) - {'framework', 'plugin'}:
+            raise ValueError('invalid environment field: source_state')
+        for key, item in states.items():
+            _validate_source_state(item, key)
 
 
 def write_receipt(path, receipt):
@@ -193,6 +310,9 @@ def main(argv=None):
     container = parser.add_mutually_exclusive_group()
     container.add_argument('--container', help='image name, digest or both from launcher')
     container.add_argument('--bare-metal', action='store_true')
+    parser.add_argument('--hardware', help='short canonical hardware platform label (e.g. "NVIDIA H200", "Ascend 910C")')
+    parser.add_argument('--include-source-state', action='store_true',
+                        help='record editable/git commit and dirty cleanliness for framework/plugin without paths')
     parser.add_argument('--output', required=True, type=Path)
     a = vars(parser.parse_args(argv))
     output = a.pop('output')

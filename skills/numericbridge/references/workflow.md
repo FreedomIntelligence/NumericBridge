@@ -75,7 +75,7 @@ Method: [request confirmation](request.md).
 <stage id="community_lookup">
   <action tool="search_community" endpoint="https://numericbridge.com/mcp"/>
   <input>Public hardware, model, library and task per stack. Add pinned version or model_size when relevant.</input>
-  <output>Ranked results and index ID.</output>
+  <output file="community-search.json">Canonical kind="community-search" document (identical across MCP search_community and scripts/community_search.py, with retrieval.transport and index_sha256). Record community_lookup in case-state.json and pass to triage.py --community on diagnosis.</output>
   <route when="no match or unavailable" to="environment">Record which. Do not use a fallback.</route>
   <route when="pinned version" to="environment">Keep the pin.</route>
   <route when="unpinned version" to="environment">Try a supported recommendation; verify locally.</route>
@@ -99,7 +99,7 @@ Methods: [framework adaptation](../../framework-adapt/SKILL.md), [pinned public 
   <check when="vLLM on 910C or B200">Use the shared native launcher for fixed model files, explicit device namespace, process occupancy, runtime imports and visibility. Bind an already authorized node-local scratch root before launch for private compiler temp/cache and IPC; check workspace and scratch bytes and inodes separately. Do not use a shared filesystem for compiler scratch. Environment success does not show native readiness.</check>
   <check when="not verified">Check device, native path and capture in the first formal batch. Retain valid samples.</check>
   <exception>Run separate preflight only before a costly or risky launch.</exception>
-  <output>Launch command, execution profile, runtime receipt and gaps.</output>
+  <output>Launch command, execution profile, environment_receipt.py JSON (including canonical hardware and optional source_state cleanliness, bound in case-state.json environment_receipts) and gaps.</output>
   <route to="comparison">Advance each ready side.</route>
 </stage>
 ```
@@ -113,7 +113,8 @@ Methods: [capture](../../precision-compare/SKILL.md#collect), [default batch](..
   <capture>Align inputs, start state and capture points. Record intended differences.</capture>
   <capture>Reuse valid records. If no dataset is supplied, use the same default batch and order.</capture>
   <rule>Pair online RL at matching histories. Disagreement does not identify the wrong side.</rule>
-  <check>Use independent A/B captures, observed dtype, nb-default-v1 and exact checks.</check>
+  <check>Use independent A/B captures (or workflow.py init --mode cpu-fp64 for single-side vs CPU FP64 reference), observed dtype, nb-default-v1 and exact checks.</check>
+  <check>Pass --execution-mode stock|patched|operator_policy (and --side-modifications when either side deviates from stock) to acceptance.py so non-stock runs are never confused with stock baselines.</check>
   <check>Bind same-side repeats to their primary reports with --noise-for.</check>
   <transfer when="inference evidence must cross hosts">Use the approved minimal exchange protocol. Only top-100 ID inventories go to the authorized peer; only verified reviewer-addressed summaries go to the authorized comparison destination. Keep raw logs and full rows in place. No transfer without the specific grant.</transfer>
   <check when="completion_goal set">Freeze request.original_contract and validate the comparison checkpoint before formal capture. Embed tested_identity from the unchanged baseline onward. Never replace the locked workload, base or criterion with a candidate's values.</check>
@@ -154,7 +155,8 @@ Method: [repair and verification](../../precision-repair/SKILL.md#patch-and-veri
 ```xml
 <stage id="repair">
   <entry>Authorized change and comparable reproducer.</entry>
-  <action>Verify the smallest focused fix. Reuse single-change results before testing a combination.</action>
+  <action>Verify the smallest focused fix using focused_verify.py (record_run red/green receipt) and reuse single-change results before testing a combination.</action>
+  <check when="acceptance_restored">Set delivery.execution_mode to patched (requiring focused_report) or operator_policy (requiring an operator_optimization.py payload validated against operator_verdict.py). Do not close a library_defect still present upstream with record_only.</check>
   <check when="original metric worsens">Check for regressions and remaining defects. Keep verified local findings.</check>
   <route when="candidate is fit for original-workload verification" to="comparison">Collect comparable native evidence for the exact candidate under the fixed original workload and criterion. Reuse unaffected valid captures.</route>
   <route when="retest still fails and an untried in-scope check can change the decision" to="diagnosis">Keep the baseline and failed candidate evidence. Reopen the remaining difference without weakening the criterion or repeating the same failed check.</route>

@@ -66,11 +66,16 @@ CLI exit: 0=ok, 1=invalid, 2=input error.
 
 __all__ = ['validate', 'template']
 import argparse
+from datetime import datetime
 import json
+import math
 from pathlib import Path
 import sys
 
+from tools.community_search import validate_search_receipt as _validate_search_receipt
 from tools.contribution_contract import COMMIT as _COMMIT, DIGEST as _DIGEST, SLUG as _SLUG, intake_mode
+from tools.environment_receipt import validate_receipt as _validate_env_receipt
+from tools.operator_optimization import check as _check_operator_opt
 
 STATUSES = ('in_progress', 'needs_human', 'done', 'partial')
 STAGES = ('request', 'community_lookup', 'environment', 'comparison', 'diagnosis', 'repair',
@@ -95,6 +100,7 @@ _PATCH_PR_DRAFT_POLICIES = ('required_on_library_defect',)
 _CONTRIBUTION_DECISION_POLICIES = ('required_on_diagnosis',)
 _UPSTREAM_FILING_POLICIES = ('maintainers_only',)
 _DRAFT_DECISIONS = ('pr_draft_main', 'backport_draft')
+_EXECUTION_MODES = ('stock', 'patched', 'operator_policy')
 
 
 def _matches(pattern, value):
@@ -348,7 +354,8 @@ def _focused_report(final, base, change, defect_id, case_dir, path, problems):
         return
     if (not isinstance(report, dict) or report.get('kind') != 'focused-verification'
             or type(report.get('schema_version')) is not int or report['schema_version'] != 1
-            or report.get('base_sha256') != base or report.get('change_sha256') != change
+            or (base is not None and report.get('base_sha256') != base)
+            or (change is not None and report.get('change_sha256') != change)
             or not _nonblank(report.get('defect_id')) or (defect_id is not None and report['defect_id'] != defect_id)):
         problems.append(f'{path}.focused_report must match the requested defect (if any) and final tested base and change')
         return
@@ -361,6 +368,167 @@ def _focused_report(final, base, change, defect_id, case_dir, path, problems):
             refs.append(artifact)
     if len(refs) == 2 and (refs[0].samefile(refs[1]) or any(artifact.samefile(receipt) for artifact in refs)):
         problems.append(f'{path}.focused_report needs distinct before and after execution artifacts')
+
+
+def _operator_optimization_report(delivery, problems, *, case_dir):
+    ref = delivery.get('operator_optimization') if isinstance(delivery, dict) else None
+    path = 'delivery_summary.delivery.operator_optimization'
+    if not _nonblank(ref):
+        problems.append(f'{path}: operator_policy delivery requires an operator_optimization.py payload (at least handoff_open)')
+        return
+    if case_dir is None:
+        return
+    saved = _local_file(case_dir, ref, path, problems)
+    if saved is None:
+        return
+    try:
+        payload = json.loads(saved.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        problems.append(f'{path}: cannot read operator_optimization payload: {exc}')
+        return
+    checked = _check_operator_opt(payload)
+    if checked.get('status') != 'ok':
+        problems.append(f"{path}: invalid operator_optimization payload: {'; '.join(checked.get('problems', []))}")
+
+
+def _verify_restored_dual_track(delivery, candidates, current, acceptance_modes, case_dir, path, problems):
+    declared = delivery.get('execution_mode') if isinstance(delivery, dict) else None
+    if declared is not None and acceptance_modes and any(mode != declared for mode in acceptance_modes):
+        problems.append(f'{path}.delivery.execution_mode must match the measured acceptance report execution_mode')
+    mode = declared or (next(iter(acceptance_modes)) if len(acceptance_modes) == 1 else None)
+    if mode == 'stock':
+        problems.append(f'{path}.delivery acceptance_restored cannot use execution_mode="stock"')
+        return
+    if mode == 'operator_policy':
+        _operator_optimization_report(delivery, problems, case_dir=case_dir)
+        return
+    if mode == 'patched':
+        cid = delivery.get('candidate_id') if isinstance(delivery, dict) else None
+        if not isinstance(cid, str) or cid not in current:
+            problems.append(f'{path}.delivery patched acceptance_restored requires delivery.candidate_id')
+            return
+        final = next(row for row in candidates if isinstance(row, dict) and row.get('id') == cid)
+        if final.get('original_relation') != 'verified_fix' or final.get('focused') != 'pass':
+            problems.append(f'{path}.delivery patched acceptance_restored requires a verified_fix candidate with focused pass')
+            return
+        if not _nonblank(final.get('focused_report')):
+            problems.append(f'{path}.delivery patched acceptance_restored requires candidate.focused_report')
+            return
+        if case_dir is not None:
+            _focused_report(final, final.get('base_sha256'),
+                            final.get('patch_sha256', final.get('change_sha256')),
+                            None, case_dir, path + '.delivery', problems)
+
+
+def _community_lookup(state, request, problems, *, case_dir):
+    lookup = state.get('community_lookup')
+    required = isinstance(request, dict) and request.get('community_lookup') == 'required'
+    if lookup is None:
+        if required and state.get('stage') not in ('request', 'community_lookup'):
+            problems.append('community_lookup receipt is required once past the community_lookup stage')
+        return
+    if not isinstance(lookup, dict):
+        problems.append('community_lookup must be an object')
+        return
+    status = lookup.get('status')
+    if status not in ('completed', 'skipped'):
+        problems.append('community_lookup.status must be completed or skipped')
+        return
+    if status == 'skipped':
+        if not _nonblank(lookup.get('reason')):
+            problems.append('community_lookup skipped requires a non-empty reason')
+        return
+    ref = lookup.get('receipt')
+    if not _nonblank(ref):
+        problems.append('community_lookup completed requires a receipt file path')
+        return
+    if case_dir is not None:
+        saved = _local_file(case_dir, ref, 'community_lookup.receipt', problems)
+        if saved is not None:
+            try:
+                _validate_search_receipt(json.loads(saved.read_text(encoding='utf-8')))
+            except (OSError, ValueError) as exc:
+                problems.append(f'community_lookup.receipt invalid: {exc}')
+
+
+def _environment_receipts(state, problems, *, case_dir):
+    receipts = state.get('environment_receipts')
+    if receipts is None:
+        return
+    if not isinstance(receipts, dict) or not receipts:
+        problems.append('environment_receipts must be a non-empty object mapping side IDs to receipt files')
+        return
+    for side, ref in receipts.items():
+        if not _nonblank(side) or not _nonblank(ref):
+            problems.append('environment_receipts entries require non-empty side ID and file path')
+            continue
+        if case_dir is not None:
+            saved = _local_file(case_dir, ref, f'environment_receipts.{side}', problems)
+            if saved is not None:
+                try:
+                    _validate_env_receipt(json.loads(saved.read_text(encoding='utf-8')))
+                except (OSError, ValueError) as exc:
+                    problems.append(f'environment_receipts.{side} invalid: {exc}')
+
+
+def _iso_utc(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return True
+    except ValueError:
+        return False
+
+
+def _stage_telemetry(state, problems, *, case_dir):
+    telemetry = state.get('stage_telemetry')
+    if telemetry is None:
+        return
+    if not isinstance(telemetry, dict):
+        problems.append('stage_telemetry must be an object')
+        return
+    rows = telemetry.get('stages')
+    if not isinstance(rows, list) or not rows:
+        problems.append('stage_telemetry.stages must be a non-empty list')
+    else:
+        for idx, row in enumerate(rows):
+            prefix = f'stage_telemetry.stages[{idx}]'
+            if not isinstance(row, dict):
+                problems.append(f'{prefix} must be an object')
+                continue
+            if row.get('stage') not in STAGES:
+                problems.append(f'{prefix}.stage must be one of the nine workflow stages')
+            if not _iso_utc(row.get('entered_at')):
+                problems.append(f'{prefix}.entered_at must be an ISO-8601 timestamp')
+            if 'exited_at' in row and row['exited_at'] is not None and not _iso_utc(row['exited_at']):
+                problems.append(f'{prefix}.exited_at must be an ISO-8601 timestamp or null')
+            attempts = row.get('attempts')
+            if type(attempts) is not int or attempts < 1:
+                problems.append(f'{prefix}.attempts must be a positive integer')
+            if 'command_wall_seconds' in row:
+                wall = row['command_wall_seconds']
+                if type(wall) not in (int, float) or not math.isfinite(wall) or wall < 0:
+                    problems.append(f'{prefix}.command_wall_seconds must be a finite number >= 0')
+            if 'agent_tokens' in row and row['agent_tokens'] is not None:
+                tokens = row['agent_tokens']
+                if (not isinstance(tokens, dict) or not tokens
+                        or set(tokens) - {'input', 'output', 'total'}
+                        or any(type(v) is not int or v < 0 for v in tokens.values())):
+                    problems.append(f'{prefix}.agent_tokens must map input/output/total to integers >= 0')
+    wf = telemetry.get('workflow_state')
+    if wf is not None:
+        if not _nonblank(wf):
+            problems.append('stage_telemetry.workflow_state must be a file path')
+        elif case_dir is not None:
+            saved = _local_file(case_dir, wf, 'stage_telemetry.workflow_state', problems)
+            if saved is not None:
+                try:
+                    data = json.loads(saved.read_text(encoding='utf-8'))
+                    if not isinstance(data, dict) or not isinstance(data.get('history'), list):
+                        problems.append('stage_telemetry.workflow_state must be a workflow.py state.json')
+                except (OSError, ValueError) as exc:
+                    problems.append(f'stage_telemetry.workflow_state invalid: {exc}')
 
 
 def _verify_repair_delivery(original, verdict, refs, delivery, candidates, current, goal, request, case_dir, path, problems):
@@ -489,6 +657,8 @@ def _delivery_summary(summary, problems, *, done, goal, failure_policy, request,
         outcome = delivery.get('outcome')
         if outcome not in _OUTCOMES:
             problems.append(f'{path}.delivery.outcome must be one of ' + '|'.join(_OUTCOMES))
+        if 'execution_mode' in delivery and delivery['execution_mode'] not in _EXECUTION_MODES:
+            problems.append(f'{path}.delivery.execution_mode must be one of ' + '|'.join(_EXECUTION_MODES))
         _evidence(delivery, 'evidence', path + '.delivery', problems, required=outcome in _OUTCOMES[:-1])
         if outcome in _ACCEPTED_OUTCOMES and verdict not in _ACCEPTED:
             problems.append(f'{path}.delivery {outcome} requires original pass or gap')
@@ -505,6 +675,7 @@ def _delivery_summary(summary, problems, *, done, goal, failure_policy, request,
             _diagnosis_delivery(delivery, problems, case_dir=case_dir)
     candidates = summary.get('candidates')
     current = _candidates(candidates, path + '.candidates', problems)
+    acceptance_modes = set()
     if done and case_dir is not None:
         if isinstance(delivery, dict):
             for ref in _evidence(delivery, 'evidence', path + '.delivery', problems):
@@ -515,7 +686,25 @@ def _delivery_summary(summary, problems, *, done, goal, failure_policy, request,
                     _local_file(case_dir, ref, path + f'.original.native_failure.{key}', problems)
         if goal not in _COMPLETION_GOALS and verdict != 'not_run':
             for ref in refs:
-                _acceptance_report(case_dir, ref, verdict, path + '.original', problems)
+                report = _acceptance_report(case_dir, ref, verdict, path + '.original', problems)
+                if isinstance(report, dict) and report.get('execution_mode') in _EXECUTION_MODES:
+                    acceptance_modes.add(report['execution_mode'])
+        elif verdict != 'not_run':
+            for ref in refs:
+                try:
+                    report = json.loads((Path(case_dir) / ref).read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    report = None
+                if isinstance(report, dict) and report.get('execution_mode') in _EXECUTION_MODES:
+                    acceptance_modes.add(report['execution_mode'])
+    if done and isinstance(delivery, dict):
+        declared_mode = delivery.get('execution_mode')
+        if declared_mode == 'stock' and acceptance_modes and any(m != 'stock' for m in acceptance_modes):
+            problems.append(f'{path}.delivery.execution_mode="stock" contradicts non-stock acceptance report')
+        if delivery.get('outcome') == 'acceptance_restored' and goal not in _COMPLETION_GOALS:
+            _verify_restored_dual_track(delivery, candidates or [], current, acceptance_modes, case_dir, path, problems)
+        elif declared_mode == 'operator_policy':
+            _operator_optimization_report(delivery, problems, case_dir=case_dir)
     if done and goal in _COMPLETION_GOALS:
         _verify_repair_delivery(original, verdict, refs, delivery, candidates, current, goal, request, case_dir, path, problems)
     if 'community' in summary:
@@ -548,6 +737,15 @@ def _contribution_decisions_report(delivery, problems, *, case_dir):
             or not isinstance(audit_obj, dict) or audit_obj.get('status') != 'ok'):
         problems.append(f'{path}: contribution-decisions.json must pass diagnosis_state.py audit (audit.status=ok)')
         return None
+    for idx, item in enumerate(decisions):
+        if not isinstance(item, dict):
+            continue
+        if (item.get('ownership') == 'library_defect' and item.get('decision') not in _DRAFT_DECISIONS
+                and (item.get('reason') == 'still_present' or (item.get('upstream') or {}).get('main') == 'present')):
+            problems.append(
+                f"{path}.decisions[{idx}]: library_defect still present upstream requires pr_draft_main or backport_draft")
+        if item.get('decision') in _DRAFT_DECISIONS and _nonblank(item.get('draft')):
+            _local_file(case_dir, item['draft'], f'{path}.decisions[{idx}].draft', problems)
     return report
 
 
@@ -697,6 +895,9 @@ def validate(state, *, request=None, case_dir=None):
         problems.append('local completion cannot have required open_items')
     if status == 'partial' and not _nonblank(state.get('resume_when')):
         problems.append(f'partial {label} requires resume_when')
+    _community_lookup(state, request, problems, case_dir=case_dir)
+    _environment_receipts(state, problems, case_dir=case_dir)
+    _stage_telemetry(state, problems, case_dir=case_dir)
     if 'delivery_summary' in state:
         _delivery_summary(summary, problems, done=local_complete, goal=completion_goal, failure_policy=failure_policy,
                           request=request, case_dir=case_dir)

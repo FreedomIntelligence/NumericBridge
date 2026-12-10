@@ -232,13 +232,33 @@ def _round_gaps(document):
     return gaps
 
 
-def scaffold(handoff, open_state=None, kernel_report=None, end_to_end=None, variants=()):
+def validate_verdict_report(report):
+    """Validate an operator_verdict.py report before trusting handoff reading/entry."""
+    if not isinstance(report, dict) or report.get('kind') != 'operator-verdict' or report.get('schema_version') != 1:
+        raise ValueError('verdict report must have kind="operator-verdict" and schema_version=1')
+    reading = report.get('reading')
+    if reading not in READINGS:
+        raise ValueError('verdict report has invalid reading')
+    sides = report.get('sides')
+    if not isinstance(sides, dict) or not {'A', 'B'} <= set(sides):
+        raise ValueError('verdict report requires measured sides A and B')
+    return report
+
+
+def scaffold(handoff, open_state=None, kernel_report=None, end_to_end=None, variants=(), *, verdict_report=None):
     """Build an operator_optimization wire document from local operator-optimize artifacts."""
     if not isinstance(handoff, dict):
         raise ValueError('handoff must be an object')
     for key in ('issue', 'operator', 'entry', 'reading'):
         if not handoff.get(key):
             raise ValueError(f'handoff missing {key}')
+    if verdict_report is not None:
+        verdict = validate_verdict_report(verdict_report)
+        if handoff['reading'] != verdict['reading']:
+            raise ValueError(f"handoff reading {handoff['reading']!r} does not match operator_verdict {verdict['reading']!r}")
+        expected_entry = 'optional' if verdict['reading'] == 'not_the_source' else 'required'
+        if handoff['entry'] != expected_entry:
+            raise ValueError(f"handoff entry {handoff['entry']!r} must be {expected_entry!r} for reading {verdict['reading']!r}")
     if open_state is not None and not isinstance(open_state, dict):
         raise ValueError('open state must be an object')
     round_status = (open_state or {}).get('round_status')
@@ -392,6 +412,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     make = commands.add_parser('scaffold')
     make.add_argument('--handoff', required=True, type=Path)
+    make.add_argument('--verdict', type=Path, help='operator_verdict.py JSON report to cross-check handoff reading/entry')
     make.add_argument('--open', dest='open_state', type=Path)
     make.add_argument('--kernel-report', type=Path)
     make.add_argument('--end-to-end', type=Path)
@@ -406,12 +427,20 @@ def main(argv=None):
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result['status'] == 'ok' else 1
         handoff = json.loads(args.handoff.read_text(encoding='utf-8'))
+        verdict_report = None
+        if args.verdict:
+            verdict_report = json.loads(args.verdict.read_text(encoding='utf-8'))
+        elif isinstance(handoff.get('verdict'), str) and handoff['verdict'].strip():
+            for candidate in (args.handoff.resolve().parent / handoff['verdict'], Path(handoff['verdict'])):
+                if candidate.is_file():
+                    verdict_report = json.loads(candidate.read_text(encoding='utf-8'))
+                    break
         open_state = json.loads(args.open_state.read_text(encoding='utf-8')) if args.open_state else None
         kernel_report = json.loads(args.kernel_report.read_text(encoding='utf-8')) if args.kernel_report else None
         end_to_end = json.loads(args.end_to_end.read_text(encoding='utf-8')) if args.end_to_end else None
         variants = json.loads(args.variants.read_text(encoding='utf-8')) if args.variants else ()
         document = scaffold(handoff, open_state=open_state, kernel_report=kernel_report,
-                            end_to_end=end_to_end, variants=variants)
+                            end_to_end=end_to_end, variants=variants, verdict_report=verdict_report)
         result = check(document)
         if result['status'] != 'ok':
             print(json.dumps(result, ensure_ascii=False))

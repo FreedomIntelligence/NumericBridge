@@ -112,6 +112,11 @@ def verdict(spec, base=Path('.')):
         patches[side] = row
     if patches:
         result['patched'] = patches
+    # Nonfinite outputs are observed failures, represented as null errors in strict JSON.
+    for row in (*sides.values(), *patches.values()):
+        for key in ('error', 'max_error', 'before'):
+            if row.get(key) == math.inf:
+                row[key] = None
     return result
 
 
@@ -124,7 +129,7 @@ def main(argv=None):
     try:
         spec = json.loads(args.spec.read_text())
         result = verdict(spec, args.spec.resolve().parent)
-        text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=True) + '\n'
+        text = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + '\n'
         if args.output:
             with args.output.open('x') as stream:
                 stream.write(text)

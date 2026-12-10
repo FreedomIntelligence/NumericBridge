@@ -20,9 +20,11 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index']
+__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index', 'validate_search_receipt']
 FIELDS = ('hardware', 'model', 'library', 'task', 'version', 'model_size')
 CORE = ('hardware', 'model', 'library')
+STATUSES = ('needs-input', 'matched', 'no-keyword-match', 'related-only', 'no-records')
+TRANSPORTS = ('mcp', 'local_file', 'https')
 MAX_BYTES = 16 * 1024 * 1024
 
 
@@ -214,7 +216,7 @@ def search(index, request, *, limit=20, offset=0, related_limit=0,
         gaps.add('insufficient-recommendation-evidence')
     status = ('needs-input' if missing else 'matched' if matches else 'no-keyword-match' if configuration_count
               else 'related-only' if related else 'no-records')
-    return dict(schema_version=1, normalized_request=normalized, missing_input=missing, status=status,
+    return dict(kind='community-search', schema_version=1, normalized_request=normalized, missing_input=missing, status=status,
                 snapshot=dict(sources=deepcopy(index['sources']), policy_version=index['policy_version'],
                               observation_date=index['observation_date']),
                 configuration_case_count=configuration_count, total=len(matches), offset=offset, limit=limit,
@@ -224,6 +226,44 @@ def search(index, request, *, limit=20, offset=0, related_limit=0,
                 recommendation=recommendations[0] if recommendations else None,
                 recommendations=recommendations[:10], alternatives=alternatives[:10],
                 recommendation_gaps=[] if recommendations else sorted(gaps))
+
+
+def validate_search_receipt(document):
+    """Validate a saved community-search receipt from either MCP search_community or CLI community_search."""
+    if isinstance(document, dict) and 'kind' not in document:
+        for wrapper in ('structuredContent', 'structured_content'):
+            if isinstance(document.get(wrapper), dict):
+                document = document[wrapper]
+                break
+    if not isinstance(document, dict):
+        raise ValueError('community search receipt must be a JSON object')
+    if document.get('kind') != 'community-search' or type(document.get('schema_version')) is not int or document['schema_version'] != 1:
+        raise ValueError('community search receipt requires kind="community-search" and schema_version=1')
+    if document.get('status') not in STATUSES:
+        raise ValueError('community search receipt has invalid status')
+    if not isinstance(document.get('normalized_request'), dict):
+        raise ValueError('community search receipt missing normalized_request')
+    for key in ('matches', 'related'):
+        if not isinstance(document.get(key), list):
+            raise ValueError(f'community search receipt missing {key} list')
+    snapshot = document.get('snapshot')
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sources'), list) or type(snapshot.get('policy_version')) is not int:
+        raise ValueError('community search receipt missing valid snapshot metadata')
+    retrieval = document.get('retrieval')
+    if not isinstance(retrieval, dict):
+        raise ValueError('community search receipt missing retrieval identity')
+    digest = retrieval.get('index_sha256')
+    if not isinstance(digest, str) or not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError('community search receipt requires retrieval.index_sha256')
+    size = retrieval.get('bytes')
+    if type(size) is not int or size <= 0:
+        raise ValueError('community search receipt requires positive retrieval.bytes')
+    transport = retrieval.get('transport')
+    if transport not in TRANSPORTS:
+        raise ValueError('community search receipt requires retrieval.transport in ' + '|'.join(TRANSPORTS))
+    if transport in ('local_file', 'https') and (not isinstance(retrieval.get('source'), str) or not retrieval['source'].strip()):
+        raise ValueError('local/https community search receipt requires retrieval.source')
+    return document
 
 
 def _decode(raw):
@@ -268,7 +308,8 @@ def load_index(source, expected_sha256=None):
         raise ValueError('Community index SHA-256 mismatch')
     index = _decode(raw)
     _valid_index(index)
-    return index, dict(index_sha256=digest, bytes=len(raw), source=source)
+    transport = 'https' if url.scheme in ('http', 'https') else 'local_file'
+    return index, dict(index_sha256=digest, bytes=len(raw), source=source, transport=transport)
 
 
 def main():
@@ -280,7 +321,8 @@ def main():
         parser.add_argument('--' + field.replace('_', '-'))
     parser.add_argument('--limit', type=int, default=20)
     parser.add_argument('--offset', type=int, default=0)
-    parser.add_argument('--related-limit', type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument('--related-limit', type=int, default=5,
+                        help='maximum related cases (one differing field) when no exact match exists (0-20; default 5)')
     parser.add_argument('--include-workflows', action='store_true')
     parser.add_argument('--allow-alternatives', action='store_true')
     parser.add_argument('--output', type=Path, help='new output file; existing paths are rejected')

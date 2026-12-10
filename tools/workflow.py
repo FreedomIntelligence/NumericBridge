@@ -693,9 +693,13 @@ def _compare_scripts():
     return Path('PRECISION_COMPARE_SCRIPTS')
 
 
-def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None):
+def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode='paired'):
     """Build a capture/comparison/acceptance skeleton with readiness checked in capture
     unless the corresponding side needs a separate preflight.
+
+    mode='paired' compares two distinct hardware/framework sides A and B.
+    mode='cpu-fp64' compares one target side against a deterministic CPU FP64 reference
+    (pass one target side ID, or TARGET,cpu-fp64).
 
     Replace case-specific TODO commands and declare their inputs before execution.
     The repeat capture labels its manifests with a separate side ID (e.g. A-repeat).
@@ -703,7 +707,17 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None):
     per-side conditions.
     """
     _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl')
+    _require(mode in ('paired', 'cpu-fp64'), 'mode must be paired|cpu-fp64')
     _require(dtype is None or dtype in ('bf16', 'fp16', 'fp32'), 'formal acceptance dtype must be bf16|fp16|fp32')
+    sides = list(sides)
+    if mode == 'cpu-fp64':
+        if len(sides) == 1:
+            _require(sides[0] != 'cpu-fp64', 'cpu-fp64 mode requires a distinct target side ID')
+            sides = [sides[0], 'cpu-fp64']
+        _require(len(sides) == 2 and 'cpu-fp64' in sides and len(set(sides)) == 2,
+                 'cpu-fp64 mode requires one target side ID (or TARGET,cpu-fp64)')
+        target = next(s for s in sides if s != 'cpu-fp64')
+        sides = [target, 'cpu-fp64']
     _require(len(sides) == 2 and len(set(sides)) == 2 and all(ID.fullmatch(s) for s in sides), 'two distinct side IDs required')
     _require(len(set(preflight_sides)) == len(preflight_sides) and all(s in sides for s in preflight_sides),
              'preflight sides must be distinct members of --sides')
@@ -714,8 +728,9 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None):
     for side in sides:
         preflight = f'preflight-{side}'
         execution = f'environments/{side}.json'
+        cmd = 'TODO-cpu-fp64-reference-command' if (mode == 'cpu-fp64' and side == 'cpu-fp64') else 'TODO-capture-command'
         capture = dict(id=f'capture-{side}', skill='precision-compare', side=side, depends_on=[],
-                       argv=['TODO-capture-command', '--output', '{run}/capture'], execution=execution,
+                       argv=[cmd, '--output', '{run}/capture'], execution=execution,
                        inputs=['inputs'], outputs=dict(packet='capture', scores='capture/scores.json', tensors='capture/tensors.json'),
                        timeout=3600)
         if side in preflight_sides:
@@ -774,8 +789,11 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None):
                             '--sides', a, b, '--dtype', dtype or 'TODO-comparison-dtype', '--exit-zero',
                              '--output', '{run}/acceptance.json'], inputs=[str(scripts / 'acceptance.py')],
                        outputs=dict(acceptance='acceptance.json'), timeout=600, acceptance_output='acceptance'))
+    workload = dict(task=task, sides=list(sides))
+    if mode != 'paired':
+        workload['mode'] = mode
     return dict(schema_version=1, id=plan_id or f'{task}-{a}-{b}', root='.', budget_seconds=4 * 3600,
-                workload=dict(task=task, sides=list(sides)), stages=stages)
+                workload=workload, stages=stages)
 
 
 def bind_plan(template, bindings, output):
@@ -815,6 +833,8 @@ def main(argv=None):
     parser.add_argument('--task')
     parser.add_argument('--sides')
     parser.add_argument('--dtype', choices=('bf16', 'fp16', 'fp32'), help='observed comparison dtype (init only)')
+    parser.add_argument('--mode', choices=('paired', 'cpu-fp64'),
+                        help='paired two-side comparison (default) or single-side vs cpu-fp64 reference (init only)')
     parser.add_argument('--preflight', action='append', default=[], metavar='SIDE',
                         help='add a separate preflight for this side (init only; repeatable)')
     parser.add_argument('--id')
@@ -828,14 +848,15 @@ def main(argv=None):
         _require(args.bindings is None, '--bindings applies to bind')
         if args.command == 'init':
             _require(args.task and args.sides and args.output, 'init requires --task, --sides A,B and --output')
-            plan = init_plan(args.task, args.sides.split(','), args.id, preflight_sides=args.preflight, dtype=args.dtype)
+            plan = init_plan(args.task, args.sides.split(','), args.id, preflight_sides=args.preflight,
+                             dtype=args.dtype, mode=args.mode or 'paired')
             with Path(args.output).open('x') as stream:
                 json.dump(plan, stream, indent=2)
                 stream.write('\n')
             print(json.dumps(dict(plan=str(Path(args.output).resolve()), todo=[s['id'] for s in plan['stages']
                                   if any(x.startswith('TODO') for x in s['argv'])])))
             return 0
-        _require(not args.preflight and args.dtype is None, '--preflight and --dtype apply to init')
+        _require(not args.preflight and args.dtype is None and args.mode is None, '--preflight, --dtype and --mode apply to init')
         _require(args.plan and args.workspace, 'run/status/watch require --plan and --workspace')
         if args.command == 'watch':
             _require(not args.refresh and args.time_budget_seconds is None, 'watch does not refresh or replace its time budget')

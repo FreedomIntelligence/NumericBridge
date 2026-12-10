@@ -98,6 +98,7 @@ FP32_LIMITS = {
     'optimizer_recompute_rel': (1e-5, 1e-6), 'advantage_max_abs': (1e-5, 1e-6),
 }
 DEFAULT_PROFILE = dict(id='nb-default-v1', min_top1_positions=100, decisive_margin=0.1, tensor_norm_floor=0.01)
+EXECUTION_MODES = ('stock', 'patched', 'operator_policy')
 ROUTES = dict(pass_='deliver', gap='optimize_optional', fail='diagnose',
               noise_limited='stabilize', incomplete='recover_capture')
 
@@ -420,6 +421,20 @@ def _tested_identity(value):
     return value
 
 
+def _side_modifications(value, expected_sides=None):
+    if not isinstance(value, dict) or not value:
+        raise ValueError('side modifications must be a non-empty JSON object')
+    allowed = set(_SIDE_KEYS) | (set(expected_sides) if expected_sides else set())
+    normalized = {}
+    for key, items in value.items():
+        if not isinstance(key, str) or not key.strip() or (expected_sides and key not in allowed):
+            raise ValueError(f'invalid side_modifications key: {key!r}')
+        if not isinstance(items, list) or any(not isinstance(item, str) or not item.strip() for item in items):
+            raise ValueError(f'side_modifications[{key!r}] must be a list of non-empty strings')
+        normalized[key] = [item.strip() for item in items]
+    return normalized
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.partition('\n\nDetails:\n')[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -432,6 +447,10 @@ def main(argv=None):
     parser.add_argument('--dtype', default='bf16', choices=('bf16', 'fp16', 'fp32'))
     parser.add_argument('--optimizer', default='adaptive', choices=('adaptive', 'sgd'))
     parser.add_argument('--tested-identity', type=Path, help='capture identity JSON to embed in the report')
+    parser.add_argument('--execution-mode', choices=EXECUTION_MODES,
+                        help='stock, patched, or operator_policy (must match tested_identity and side_modifications)')
+    parser.add_argument('--side-modifications', type=Path,
+                        help='JSON mapping side_a/side_b (or side IDs) to non-stock modifications')
     parser.add_argument('--exit-zero', action='store_true')
     parser.add_argument('--criterion-only', action='store_true', help='print the formal criterion digest without judging results')
     parser.add_argument('--output')
@@ -439,7 +458,8 @@ def main(argv=None):
     try:
         profile = _load(args.profile) if args.profile else None
         if args.criterion_only:
-            if any((args.report, args.array_report, args.exact_report, args.noise_for, args.tested_identity, args.output)):
+            if any((args.report, args.array_report, args.exact_report, args.noise_for, args.tested_identity,
+                    args.execution_mode, args.side_modifications, args.output)):
                 raise ValueError('--criterion-only does not take reports or an output path')
             print(json.dumps(dict(criterion_sha256=criterion_sha256(profile, args.dtype, args.optimizer))))
             return 0
@@ -462,12 +482,27 @@ def main(argv=None):
             if not isinstance(exact, dict) or exact.get('kind') != 'exact-checks' or 'missing' not in exact:
                 raise ValueError('--exact-report needs an exact-checks object with explicit missing coverage')
             reports.append((str(Path(args.exact_report).resolve()), exact))
+        tested_identity = _tested_identity(_load(args.tested_identity)) if args.tested_identity else None
+        side_mods = _side_modifications(_load(args.side_modifications), args.sides) if args.side_modifications else None
+        has_mods = bool(side_mods and any(items for items in side_mods.values()))
+        if has_mods and args.execution_mode in (None, 'stock'):
+            raise ValueError('non-empty --side-modifications requires --execution-mode patched or operator_policy')
+        if args.execution_mode == 'stock' and tested_identity and tested_identity['change_sha256'] is not None:
+            raise ValueError('execution_mode="stock" cannot carry tested_identity.change_sha256')
+        if args.execution_mode == 'patched' and tested_identity and tested_identity['change_sha256'] is None:
+            raise ValueError('execution_mode="patched" requires tested_identity.change_sha256')
+        if args.execution_mode == 'operator_policy' and not has_mods and not (tested_identity and tested_identity['change_sha256'] is not None):
+            raise ValueError('execution_mode="operator_policy" requires --side-modifications or tested_identity.change_sha256')
         result = evaluate(reports, profile, args.dtype, args.optimizer, repeats,
                           require_numeric=bool(args.exact_report), expected_sides=args.sides)
-        if args.tested_identity:
-            result['tested_identity'] = _tested_identity(_load(args.tested_identity))
+        if tested_identity is not None:
+            result['tested_identity'] = tested_identity
             result['criterion_sha256'] = criterion_sha256(profile, args.dtype, args.optimizer,
                                                           require_numeric=bool(args.exact_report))
+        if args.execution_mode is not None:
+            result['execution_mode'] = args.execution_mode
+        if side_mods is not None:
+            result['side_modifications'] = side_mods
         with Path(args.output).open('x') as stream:
             json.dump(result, stream, indent=2, allow_nan=False)
             stream.write('\n')

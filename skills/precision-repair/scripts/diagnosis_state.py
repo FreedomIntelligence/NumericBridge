@@ -224,7 +224,7 @@ def conclude(state, classification, summary, next_check=None):
 
 def decide(state, hid, ownership, decision, reason, repository=None, component=None, target_branch=None,
            upstream=None, pinned_ref=None, fixed_in=None, fixed_commit=None, upgrade_blocker=None,
-           draft=None, checks=None):
+           draft=None, checks=None, *, operator_verdict=None):
     h = _hypothesis(state, hid)
     for value, allowed, name in ((ownership, OWNERS, 'ownership'), (decision, DECISIONS, 'decision'),
                                  (reason, REASONS, 'reason')):
@@ -242,16 +242,30 @@ def decide(state, hid, ownership, decision, reason, repository=None, component=N
                  decision=decision, reason=reason, repository=repository, component=component,
                  target_branch=target_branch, upstream=upstream, pinned_ref=pinned_ref, fixed_in=fixed_in,
                  fixed_commit=fixed_commit, upgrade_blocker=upgrade_blocker, draft=draft, checks=checks, at=_now())
+    if operator_verdict is not None:
+        if not isinstance(operator_verdict, str) or not operator_verdict.strip():
+            raise ValueError('operator_verdict must be a non-empty file path')
+        entry['operator_verdict'] = operator_verdict.strip()
     if decision in DRAFT_DECISIONS:
         entry['draft_status'] = 'complete' if all(checks.get(k) in ('pass', 'na') for k in DRAFT_CHECKS) else 'incomplete'
     state.setdefault('decisions', {})[hid] = entry
     return entry
 
 
-def audit(state):
+def _resolve_file(case_dir, ref):
+    path = Path(ref)
+    if not path.is_absolute():
+        path = Path(case_dir) / path
+    return path if path.is_file() and path.stat().st_size > 0 else None
+
+
+def audit(state, *, case_dir=None):
     problems, incomplete = [], []
     decisions = state.get('decisions', {})
+    confirmed_ids = set()
     for h in state['hypotheses']:
+        if h['status'] == 'confirmed':
+            confirmed_ids.add(h['id'])
         if h['status'] == 'blocked' and not h.get('blocker'):
             problems.append(f"{h['id']}: blocked without a blocker; run its next check or record why none is possible")
         if h['status'] in ('confirmed', 'blocked') and h['id'] not in decisions:
@@ -261,13 +275,47 @@ def audit(state):
             missing = [k for k in ('repository', 'target_branch', 'draft') if not d.get(k)]
             if missing:
                 problems.append(f"{hid}: {d['decision']} needs " + ', '.join(missing))
+            elif case_dir is not None and _resolve_file(case_dir, d['draft']) is None:
+                problems.append(f"{hid}: draft file missing or empty: {d['draft']!r}")
             if d.get('draft_status') != 'complete':
                 incomplete.append(dict(hypothesis=hid, missing=[k for k in DRAFT_CHECKS
                                                                 if d['checks'].get(k) not in ('pass', 'na')]))
         if d['ownership'] in ('library_defect', 'numerical_policy') and not d.get('repository'):
             problems.append(f'{hid}: library ownership needs a repository')
+        if d['ownership'] == 'library_defect' and d['decision'] not in DRAFT_DECISIONS:
+            if d['reason'] == 'still_present' or (d.get('upstream') or {}).get('main') == 'present':
+                problems.append(
+                    f"{hid}: library_defect still present upstream requires pr_draft_main or backport_draft, "
+                    f"not {d['decision']}")
+            elif d['reason'] == 'fixed_upstream_backport' and not d.get('upgrade_blocker'):
+                problems.append(
+                    f"{hid}: fixed_upstream_backport requires backport_draft or an explicit upgrade_blocker")
+        if d['ownership'] == 'numerical_policy' and d.get('status') == 'confirmed' and d['reason'] not in ('not_reproduced', 'unlocalized'):
+            verdict_ref = d.get('operator_verdict')
+            if not isinstance(verdict_ref, str) or not verdict_ref.strip():
+                problems.append(f'{hid}: confirmed numerical_policy requires --operator-verdict citing an operator_verdict.py report')
+            elif case_dir is not None:
+                saved = _resolve_file(case_dir, verdict_ref)
+                if saved is None:
+                    problems.append(f"{hid}: operator_verdict file missing or empty: {verdict_ref!r}")
+                else:
+                    try:
+                        report = json.loads(saved.read_text(encoding='utf-8'))
+                        if (not isinstance(report, dict) or report.get('kind') != 'operator-verdict'
+                                or report.get('schema_version') != 1
+                                or report.get('reading') not in ('a_deviates', 'b_deviates', 'shared_policy', 'not_the_source')):
+                            problems.append(f"{hid}: operator_verdict {verdict_ref!r} is not a valid operator_verdict.py report")
+                    except (OSError, ValueError) as exc:
+                        problems.append(f"{hid}: cannot read operator_verdict {verdict_ref!r}: {exc}")
         if d['reason'] in ('fixed_upstream_backport', 'fixed_upstream_no_target') and not (d.get('fixed_in') or d.get('fixed_commit')):
             problems.append(f'{hid}: fixed upstream needs fixed_in or fixed_commit')
+    if case_dir is not None:
+        for check in state.get('checks', []):
+            if check.get('hypothesis') not in confirmed_ids:
+                continue
+            for ref in check.get('evidence', []):
+                if _resolve_file(case_dir, ref) is None:
+                    problems.append(f"{check['id']}: evidence file missing or empty: {ref!r}")
     if not state.get('conclusion'):
         problems.append('no conclusion recorded')
     drafts = [d for d in decisions.values() if d['decision'] in DRAFT_DECISIONS]
@@ -276,11 +324,11 @@ def audit(state):
                 incomplete_drafts=incomplete)
 
 
-def export_decisions(state):
+def export_decisions(state, *, case_dir=None):
     return dict(kind='contribution-decisions', schema_version=1, case=state.get('case'),
                 decisions=[state.get('decisions', {})[h['id']] for h in state['hypotheses']
                            if h['id'] in state.get('decisions', {})],
-                audit=audit(state))
+                audit=audit(state, case_dir=case_dir))
 
 
 def render(state):
@@ -336,7 +384,7 @@ def main(argv=None):
                  'label', 'finding', 'control', 'status', 'classification', 'summary', 'next-check', 'output',
                  'blocker', 'ownership', 'decision', 'reason', 'repository', 'component', 'target-branch',
                  'upstream-main', 'upstream-release', 'upstream-pinned', 'pinned-ref', 'fixed-in', 'fixed-commit',
-                 'upgrade-blocker', 'draft'):
+                 'upgrade-blocker', 'draft', 'operator-verdict', 'case-dir'):
         parser.add_argument('--' + name)
     parser.add_argument('--run-command', dest='run_command')
     parser.add_argument('--cost', default='native')
@@ -365,14 +413,15 @@ def main(argv=None):
             checks = dict(item.split('=', 1) for item in args.check_items)
             print(json.dumps(decide(state, args.hypothesis, args.ownership, args.decision, args.reason,
                                     args.repository, args.component, args.target_branch, upstream, args.pinned_ref,
-                                    args.fixed_in, args.fixed_commit, args.upgrade_blocker, args.draft, checks),
+                                    args.fixed_in, args.fixed_commit, args.upgrade_blocker, args.draft, checks,
+                                    operator_verdict=args.operator_verdict),
                              ensure_ascii=False))
         elif args.command == 'audit':
-            result = audit(state)
+            result = audit(state, case_dir=args.case_dir)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result['status'] == 'ok' else 1
         elif args.command == 'decisions':
-            text = json.dumps(export_decisions(state), indent=2, ensure_ascii=False) + '\n'
+            text = json.dumps(export_decisions(state, case_dir=args.case_dir), indent=2, ensure_ascii=False) + '\n'
             if args.output:
                 Path(args.output).write_text(text)
             else:
