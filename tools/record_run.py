@@ -30,7 +30,7 @@ interrupted) with the matching line as evidence.
 On timeout/interruption the POSIX process group gets SIGTERM, then SIGKILL after
 0.5 s; descendants that leave the group are not covered.
 """
-__all__ = ['record_run', 'summarize_run', 'classify_failure']
+__all__ = ['record_run', 'summarize_run', 'classify_failure', 'extract_error_excerpt']
 
 import argparse
 from datetime import datetime, timezone
@@ -216,6 +216,43 @@ def classify_failure(record, text):
     return dict(failure_class='unknown', category='reproducible_failure', evidence=None)
 
 
+_PROGRESS_NOISE = re.compile(r'^\s*(?:\d+%\|[^|]*\||Fetching \d+ files|Downloading |Loading checkpoint shards:.*\d+%|\s*$)')
+_ERROR_SIGNAL = re.compile(
+    r'Traceback \(most recent call last\):|\w+(?:Error|Exception):|ACL_ERROR|CUDA_ERROR|'
+    r'NCCL|HCCL|SIGKILL|Killed|out of memory|Segmentation fault|AssertionError|FAILED',
+    re.IGNORECASE,
+)
+
+
+def extract_error_excerpt(text, max_lines=25):
+    """Strip tqdm/progress noise and duplicate lines, returning a compact diagnostic excerpt."""
+    if not text:
+        return []
+    cleaned = []
+    for raw_line in text.splitlines():
+        # Keep only the final carriage-return segment (drops tqdm redraw frames).
+        line = raw_line.rsplit('\r', 1)[-1].rstrip()
+        if not line or _PROGRESS_NOISE.match(line):
+            continue
+        if cleaned and cleaned[-1] == line:
+            continue
+        cleaned.append(line[:240])
+    if len(cleaned) <= max_lines:
+        return cleaned
+    tb_indices = [i for i, line in enumerate(cleaned) if 'Traceback (most recent call last):' in line]
+    if tb_indices:
+        slice_from = tb_indices[-1]
+        tail = cleaned[slice_from:]
+        if len(tail) <= max_lines:
+            return tail
+        return tail[-max_lines:]
+    signals = [i for i, line in enumerate(cleaned) if _ERROR_SIGNAL.search(line)]
+    if signals:
+        start = max(0, signals[-1] - max_lines + 5)
+        return cleaned[start:start + max_lines]
+    return cleaned[-max_lines:]
+
+
 def summarize_run(folder, record=None, tail_bytes=2048, include_tails=False):
     """Return compact status/log paths, bounded failure tails and a failure class for an existing run."""
     folder = Path(folder)
@@ -241,9 +278,14 @@ def summarize_run(folder, record=None, tail_bytes=2048, include_tails=False):
                 entry.update(tail=stream.read(tail_bytes).decode('utf-8', errors='replace'),
                              truncated=size > tail_bytes)
         result['logs'][name] = entry
-    failure = classify_failure(record, '\n'.join(scan))
+    combined = '\n'.join(scan)
+    failure = classify_failure(record, combined)
     if failure:
         result.update(failure)
+    if record['status'] != 'completed':
+        excerpt = extract_error_excerpt(combined)
+        if excerpt:
+            result['error_excerpt'] = excerpt
     return result
 
 

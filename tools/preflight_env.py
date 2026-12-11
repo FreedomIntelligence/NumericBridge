@@ -131,7 +131,11 @@ def main(argv=None):
         if args.output:
             with args.output.open('x') as stream:
                 stream.write(text)
-        print(text, end='')
+            hazards = [r['name'] for r in result['checks'] if r['status'] == 'hazard']
+            print(json.dumps(dict(status=result['status'], output=str(args.output.resolve()),
+                                  checks=len(result['checks']), hazards=hazards), ensure_ascii=False))
+        else:
+            print(text, end='')
     except (OSError, ValueError) as exc:
         print(json.dumps(dict(status='error', reason=str(exc))))
         return 2

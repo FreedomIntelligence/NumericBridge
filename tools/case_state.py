@@ -64,7 +64,7 @@ outcome=partial or carry required open_items. Partial names the resume condition
 CLI exit: 0=ok, 1=invalid, 2=input error.
 """
 
-__all__ = ['validate', 'template']
+__all__ = ['validate', 'template', 'summarize_telemetry']
 import argparse
 from datetime import datetime
 import json
@@ -510,6 +510,16 @@ def _stage_telemetry(state, problems, *, case_dir):
                 wall = row['command_wall_seconds']
                 if type(wall) not in (int, float) or not math.isfinite(wall) or wall < 0:
                     problems.append(f'{prefix}.command_wall_seconds must be a finite number >= 0')
+            if 'agent_turns' in row:
+                turns = row['agent_turns']
+                if type(turns) is not int or turns < 0:
+                    problems.append(f'{prefix}.agent_turns must be a non-negative integer')
+            if 'token_usage' in row and row['token_usage'] is not None:
+                tu = row['token_usage']
+                if not isinstance(tu, dict) or any(
+                        k not in ('input_tokens', 'output_tokens', 'cached_tokens')
+                        or type(v) is not int or v < 0 for k, v in tu.items()):
+                    problems.append(f'{prefix}.token_usage must map input_tokens/output_tokens/cached_tokens to non-negative ints')
             if 'agent_tokens' in row and row['agent_tokens'] is not None:
                 tokens = row['agent_tokens']
                 if (not isinstance(tokens, dict) or not tokens
@@ -529,6 +539,73 @@ def _stage_telemetry(state, problems, *, case_dir):
                         problems.append('stage_telemetry.workflow_state must be a workflow.py state.json')
                 except (OSError, ValueError) as exc:
                     problems.append(f'stage_telemetry.workflow_state invalid: {exc}')
+
+
+def summarize_telemetry(state, *, workspace=None):
+    """Aggregate per-stage wall time, retries, failure classes, turns, and optional token usage."""
+    by_stage = {}
+    total_wall = 0.0
+    total_attempts = 0
+    total_turns = 0
+    tokens = dict(input_tokens=0, output_tokens=0, cached_tokens=0)
+    has_tokens = False
+    for row in (state.get('stage_telemetry') or {}).get('stages') or []:
+        if not isinstance(row, dict):
+            continue
+        stage = row.get('stage', 'unknown')
+        wall = float(row.get('command_wall_seconds') or 0.0)
+        attempts = int(row.get('attempts') or 0)
+        turns = int(row.get('agent_turns') or 0)
+        entry = by_stage.setdefault(stage, dict(wall_seconds=0.0, attempts=0, retries=0, agent_turns=0))
+        entry['wall_seconds'] = round(entry['wall_seconds'] + wall, 3)
+        entry['attempts'] += attempts
+        entry['retries'] += max(0, attempts - 1)
+        entry['agent_turns'] += turns
+        total_wall += wall
+        total_attempts += attempts
+        total_turns += turns
+        tu = row.get('token_usage')
+        if isinstance(tu, dict):
+            has_tokens = True
+            for k in tokens:
+                tokens[k] += int(tu.get(k) or 0)
+        at = row.get('agent_tokens')
+        if isinstance(at, dict):
+            has_tokens = True
+            tokens['input_tokens'] += int(at.get('input') or 0)
+            tokens['output_tokens'] += int(at.get('output') or 0)
+    run_wall = 0.0
+    run_count = 0
+    failed_runs = 0
+    failure_classes = {}
+    if workspace is not None and Path(workspace).is_dir():
+        for cmd_file in sorted(Path(workspace).rglob('command.json')):
+            try:
+                rec = json.loads(cmd_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            run_count += 1
+            if isinstance(rec.get('wall_seconds'), (int, float)):
+                run_wall += float(rec['wall_seconds'])
+            if rec.get('status') and rec.get('status') != 'completed':
+                failed_runs += 1
+                fc = rec.get('failure_class') or rec.get('status')
+                failure_classes[fc] = failure_classes.get(fc, 0) + 1
+    return dict(
+        kind='case-telemetry-summary',
+        schema_version=1,
+        status=state.get('status'),
+        stage=state.get('stage'),
+        sessions=state.get('sessions', 1),
+        total_stage_wall_seconds=round(total_wall, 3),
+        total_workspace_wall_seconds=round(run_wall, 3),
+        total_attempts=total_attempts,
+        total_retries=sum(v['retries'] for v in by_stage.values()),
+        total_agent_turns=total_turns,
+        token_usage=tokens if has_tokens else None,
+        workspace_runs=dict(total=run_count, failed=failed_runs, failure_classes=failure_classes),
+        stages=by_stage,
+    )
 
 
 def _verify_repair_delivery(original, verdict, refs, delivery, candidates, current, goal, request, case_dir, path, problems):
@@ -914,17 +991,24 @@ def template():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.partition('\n\nDetails:\n')[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=('check', 'template'))
+    parser.add_argument('command', choices=('check', 'template', 'telemetry'))
     parser.add_argument('--state', required=True, type=Path)
     parser.add_argument('--request', type=Path, help='check against the confirmed request (check only)')
+    parser.add_argument('--workspace', type=Path, help='optional workflow workspace directory (telemetry only)')
     args = parser.parse_args(argv)
     if args.request and args.command != 'check':
         parser.error('--request is only valid with check')
+    if args.workspace and args.command != 'telemetry':
+        parser.error('--workspace is only valid with telemetry')
     try:
         if args.command == 'template':
             with args.state.open('x') as stream:
                 json.dump(template(), stream, indent=2)
                 stream.write('\n')
+            return 0
+        if args.command == 'telemetry':
+            summary = summarize_telemetry(json.loads(args.state.read_text()), workspace=args.workspace)
+            print(json.dumps(summary, ensure_ascii=False))
             return 0
         request = json.loads(args.request.read_text()) if args.request else None
         if args.request and not isinstance(request, dict):

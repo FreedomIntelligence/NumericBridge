@@ -256,7 +256,12 @@ def main(argv=None):
             with Path(args.output).open('x', encoding='utf-8') as stream:
                 json.dump(plan, stream, indent=2, ensure_ascii=False)
                 stream.write('\n')
-        print(json.dumps(plan, indent=2, ensure_ascii=False))
+            print(json.dumps(dict(status='planned', output=str(Path(args.output).resolve()),
+                                  side_id=plan['side_id'], cpu_dtype=plan['cpu_dtype'],
+                                  scope_mode=plan['scope_mode'], backend=plan['backend'],
+                                  avoid_cpu_port=plan['avoid_cpu_port']), ensure_ascii=False))
+        else:
+            print(json.dumps(plan, indent=2, ensure_ascii=False))
         return 0
     except (OSError, ValueError) as exc:
         print(json.dumps(dict(status='error', reason=str(exc))))

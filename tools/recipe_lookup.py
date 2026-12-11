@@ -73,10 +73,21 @@ def main(argv=None):
     parser.add_argument('--hardware', required=True)
     parser.add_argument('--task', required=True, choices=('inference', 'sft', 'rl'))
     parser.add_argument('--framework', required=True)
+    parser.add_argument('--output', help='write full recipe lookup JSON to this new path and print a compact summary')
     args = parser.parse_args(argv)
     try:
         result = lookup_recipe(hardware=args.hardware, task=args.task, framework=args.framework)
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        if args.output:
+            with Path(args.output).open('x', encoding='utf-8') as stream:
+                json.dump(result, stream, indent=2, ensure_ascii=False)
+                stream.write('\n')
+            ids = [r['id'] for r in result['recipes']]
+            print(json.dumps(dict(matched=result['matched'], output=str(Path(args.output).resolve()),
+                                  recipes=ids,
+                                  avoid_cpu_port=any(r.get('avoid_cpu_port') for r in result['recipes'])),
+                             ensure_ascii=False))
+        else:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     except (OSError, ValueError) as exc:
         print(json.dumps(dict(status='error', reason=str(exc))))

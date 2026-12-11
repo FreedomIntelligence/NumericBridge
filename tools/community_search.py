@@ -341,6 +341,14 @@ def main():
         if args.output:
             with args.output.open('x', encoding='utf-8') as stream:
                 stream.write(text)
+            rec = result.get('recommendation')
+            print(json.dumps(dict(
+                status=result.get('status'),
+                output=str(args.output.resolve()),
+                total_matches=result.get('total_matches', len(result.get('matches', []))),
+                related_count=len(result.get('related', [])),
+                has_recommendation=bool(rec),
+            ), ensure_ascii=False))
         else:
             print(text, end='')
     except (OSError, ValueError, KeyError, TypeError) as error:
