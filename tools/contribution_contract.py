@@ -12,6 +12,34 @@ DIGEST = re.compile(r'[a-f0-9]{64}')
 COMMIT = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 CANDIDATE_FIELDS = {'candidate_id', 'target_commit', 'patch_sha256', 'tested_commit', 'tested_patch_sha256'}
+DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
+    'freedomintelligence/numericbridge',
+    'freedomintelligence/numericbridge-admin',
+    'freedomintelligence/numericbridge-site',
+})
+
+
+def is_disallowed_upstream_repository(repository):
+    """Return True when repository targets NumericBridge itself instead of an upstream library."""
+    if not isinstance(repository, str):
+        return False
+    cleaned = repository.strip()
+    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:'):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix):]
+            break
+    cleaned = cleaned.strip('/')
+    if cleaned.lower().endswith('.git'):
+        cleaned = cleaned[:-4]
+    return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
+
+
+def require_upstream_repository(repository):
+    if is_disallowed_upstream_repository(repository):
+        raise ValueError(
+            f'{repository!r} is a NumericBridge repository, not an upstream repair target; '
+            'keep case-local operator policies or examples in the evaluation record instead of a PR draft')
+    return repository
 
 
 def require_target(delivery_target):

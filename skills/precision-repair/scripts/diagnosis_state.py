@@ -82,6 +82,25 @@ REASONS = ('still_present', 'fixed_upstream_backport', 'fixed_upstream_no_target
 UPSTREAM = ('present', 'fixed', 'absent', 'unknown')
 DRAFT_CHECKS = ('applies_cleanly', 'repo_style_test', 'native_on_target', 'performance', 'template_body')
 DRAFT_DECISIONS = ('pr_draft_main', 'backport_draft')
+DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
+    'freedomintelligence/numericbridge',
+    'freedomintelligence/numericbridge-admin',
+    'freedomintelligence/numericbridge-site',
+})
+
+
+def _is_disallowed_upstream_repository(repository):
+    if not isinstance(repository, str):
+        return False
+    cleaned = repository.strip()
+    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:'):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix):]
+            break
+    cleaned = cleaned.strip('/')
+    if cleaned.lower().endswith('.git'):
+        cleaned = cleaned[:-4]
+    return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
 
 
 def _now():
@@ -238,6 +257,11 @@ def decide(state, hid, ownership, decision, reason, repository=None, component=N
         raise ValueError('draft checks use ' + ', '.join(DRAFT_CHECKS) + ' with pass|fail|na')
     if fixed_commit is not None and not (len(fixed_commit) == 40 and all(c in '0123456789abcdef' for c in fixed_commit)):
         raise ValueError('fixed commit must be a full lowercase SHA-1')
+    if ((decision in DRAFT_DECISIONS or ownership in ('library_defect', 'numerical_policy'))
+            and _is_disallowed_upstream_repository(repository)):
+        raise ValueError(
+            f'{repository!r} is a NumericBridge repository, not an upstream repair target; '
+            'record case-local operator policies in the evaluation instead of targeting NumericBridge')
     entry = dict(hypothesis=hid, statement=h['statement'], status=h['status'], ownership=ownership,
                  decision=decision, reason=reason, repository=repository, component=component,
                  target_branch=target_branch, upstream=upstream, pinned_ref=pinned_ref, fixed_in=fixed_in,
@@ -282,6 +306,10 @@ def audit(state, *, case_dir=None):
                                                                 if d['checks'].get(k) not in ('pass', 'na')]))
         if d['ownership'] in ('library_defect', 'numerical_policy') and not d.get('repository'):
             problems.append(f'{hid}: library ownership needs a repository')
+        if ((d['decision'] in DRAFT_DECISIONS or d['ownership'] in ('library_defect', 'numerical_policy'))
+                and _is_disallowed_upstream_repository(d.get('repository'))):
+            problems.append(
+                f"{hid}: {d.get('repository')!r} is a NumericBridge repository, not an upstream repair target")
         if d['ownership'] == 'library_defect' and d['decision'] not in DRAFT_DECISIONS:
             if d['reason'] == 'still_present' or (d.get('upstream') or {}).get('main') == 'present':
                 problems.append(

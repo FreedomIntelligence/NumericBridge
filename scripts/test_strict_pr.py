@@ -73,9 +73,20 @@ class StrictPRTests(unittest.TestCase):
         self.assertIn('- [ ] Human reviewer ran the tests\n* [ ] Docs were updated', body)
         self.assertNotIn('Instructions stay in Git.', body)
         self.assertNotIn('[x]', body)
-        self.assertEqual(body.count('Diagnosed and verified with'), 1)
+        self.assertEqual(body.count('NumericBridge Community'), 1)
+        self.assertIn('numericbridge-logo.svg', body)
+        self.assertIn('https://numericbridge.com/#/cases', body)
         self.assertTrue({'dco', 'human_review', 'human_test', 'issue_link', 'upstream_checklist'} <= set(data['pending_checks']))
         self.assertEqual(verify_pr(data, attribution=ANONYMOUS, trusted_repos=self.registry), data)
+        # Legacy single-line footer remains accepted during verify_pr rollout.
+        legacy = deepcopy(data)
+        legacy_footer = (
+            '---\n<sub>Diagnosed and verified with '
+            '[NumericBridge](https://github.com/FreedomIntelligence/NumericBridge) · '
+            '[Case Library](https://freedomintelligence.github.io/NumericBridge/index.html#/cases)</sub>\n'
+        )
+        legacy['body_markdown'] = legacy['body_markdown'].split('\n\n---\n')[0] + '\n\n' + legacy_footer
+        self.assertEqual(verify_pr(legacy, attribution=ANONYMOUS, trusted_repos=self.registry), legacy)
 
     def test_scope_of_trusted_footer_and_verification_against_tampering(self):
         named = {'mode': 'nickname', 'name': 'Reviewer_1'}
@@ -269,6 +280,21 @@ class StrictPRTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'configured trusted offline'):
             inspect_template(repository=SLUG, target_commit=self.commit, trusted_repos={},
                              base_branch='main', template_path=TEMPLATE, allow_unverified_default=True)
+
+    def test_rejects_numericbridge_self_repositories_as_upstream_targets(self):
+        for bad_repo in ('FreedomIntelligence/NumericBridge', 'freedomintelligence/numericbridge',
+                         'FreedomIntelligence/NumericBridge-admin', 'FreedomIntelligence/NumericBridge-site'):
+            with self.subTest(bad_repo=bad_repo):
+                with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
+                    inspect_template(repository=bad_repo, target_commit=self.commit, trusted_repos={},
+                                     base_branch='main', allow_unverified_default=True)
+                with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
+                    self.render(repository=bad_repo, trusted_repos={}, allow_unverified_default=True,
+                                section_contents=['A problem.', 'A change.', 'A validation.', 'A patch.'])
+                config = self.root / 'self-trusted.json'
+                config.write_text(json.dumps({bad_repo: 'repository'}), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
+                    load_registry(config)
 
 
 if __name__ == '__main__':

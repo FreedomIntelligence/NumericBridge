@@ -52,8 +52,40 @@ DEFAULT_HEADINGS = ('Problem', 'Change', 'Validation', 'Patch')
 SECTION_KEYS = ('problem', 'change', 'reproducer', 'validation', 'performance', 'patch')
 PLACEHOLDER = re.compile(r'\b(?:TODO|TBD|FIXME|XXX)\b|<fill[^>]*>', re.IGNORECASE)
 FIELDS = ('repository', 'base_branch', 'title', 'body_markdown', 'guidance_urls', 'pending_checks')
+NUMERICBRIDGE_HOME_URL = 'https://numericbridge.com'
 NUMERICBRIDGE_REPO_URL = 'https://github.com/FreedomIntelligence/NumericBridge'
-NUMERICBRIDGE_CASES_URL = 'https://freedomintelligence.github.io/NumericBridge/index.html#/cases'
+NUMERICBRIDGE_CASES_URL = 'https://numericbridge.com/#/cases'
+LEGACY_NUMERICBRIDGE_CASES_URL = 'https://freedomintelligence.github.io/NumericBridge/index.html#/cases'
+NUMERICBRIDGE_LOGO_URL = (
+    'https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge/'
+    'efe48ac7f3fdd18f4c721820ff8eeab342e121af/docs/images/numericbridge-logo.svg'
+)
+NUMERICBRIDGE_COMMUNITY_NAME = 'NumericBridge Community'
+NUMERICBRIDGE_GITHUB_BADGE_URL = (
+    'https://img.shields.io/badge/GitHub-NumericBridge-2563EB?style=flat-square&logo=github'
+)
+NUMERICBRIDGE_CASES_BADGE_URL = (
+    'https://img.shields.io/badge/Case%20Library-numericbridge.com-009688?style=flat-square'
+)
+DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
+    'freedomintelligence/numericbridge',
+    'freedomintelligence/numericbridge-admin',
+    'freedomintelligence/numericbridge-site',
+})
+
+
+def _is_disallowed_upstream_repository(repository):
+    if not isinstance(repository, str):
+        return False
+    cleaned = repository.strip()
+    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:'):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix):]
+            break
+    cleaned = cleaned.strip('/')
+    if cleaned.lower().endswith('.git'):
+        cleaned = cleaned[:-4]
+    return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
 PR_TEMPLATE_CANDIDATES = (
     '.github/PULL_REQUEST_TEMPLATE.md',
     '.github/pull_request_template.md',
@@ -192,14 +224,31 @@ def _normalize_attribution(value):
     raise ValueError('attribution mode must be anonymous, nickname, or github')
 
 
+def render_pr_footer(credit=None, *, escape_markdown=False):
+    """Render the unified NumericBridge Community branding footer (logo + name + badges)."""
+    credit = credit or {}
+    name = credit.get('name', '') if credit.get('mode') in ('github', 'nickname') else ''
+    if escape_markdown and name:
+        name = name.replace('_', '\\_')
+    credit_line = f'\n  <br />\n  <sub>Discovered by {name}</sub>' if name else ''
+    return (
+        '---\n'
+        '<p>\n'
+        f'  <a href="{NUMERICBRIDGE_HOME_URL}"><img src="{NUMERICBRIDGE_LOGO_URL}" '
+        'height="22" align="absmiddle" alt="NumericBridge" /></a>\n'
+        f'  <strong><a href="{NUMERICBRIDGE_HOME_URL}">{NUMERICBRIDGE_COMMUNITY_NAME}</a></strong> '
+        '— Cross-stack precision alignment &amp; repair\n'
+        f'  <a href="{NUMERICBRIDGE_REPO_URL}"><img src="{NUMERICBRIDGE_GITHUB_BADGE_URL}" '
+        'align="absmiddle" alt="NumericBridge GitHub" /></a>\n'
+        f'  <a href="{NUMERICBRIDGE_CASES_URL}"><img src="{NUMERICBRIDGE_CASES_BADGE_URL}" '
+        'align="absmiddle" alt="Case Library" /></a>'
+        f'{credit_line}\n'
+        '</p>'
+    )
+
+
 def _provenance_footer(credit):
-    parts = [
-        f'Diagnosed and verified with [NumericBridge]({NUMERICBRIDGE_REPO_URL})',
-        f'[Case Library]({NUMERICBRIDGE_CASES_URL})',
-    ]
-    if credit.get('mode') in ('github', 'nickname') and credit.get('name'):
-        parts.append(f"Discovered by {credit['name']}")
-    return '---\n<sub>' + ' · '.join(parts) + '</sub>\n'
+    return render_pr_footer(credit) + '\n'
 
 
 def _upstream_lines(decision, upstream):
@@ -229,6 +278,10 @@ def scaffold(decision, sections, upstream=None, guidance_urls=(), repo=None, ref
     for key in ('repository', 'target_branch'):
         if not decision.get(key):
             raise ValueError(f'decision needs {key}')
+    if _is_disallowed_upstream_repository(decision['repository']):
+        raise ValueError(
+            f"{decision['repository']!r} is a NumericBridge repository, not an upstream repair target; "
+            'keep case-local operator policies or examples in the evaluation record instead of a PR draft')
     for key in ('title', 'problem', 'change', 'reproducer', 'validation', 'patch'):
         if not str(sections.get(key, '')).strip():
             raise ValueError(f'sections need {key}')
@@ -327,6 +380,9 @@ def check(document):
     for key in FIELDS:
         if key not in document:
             problems.append('missing field: ' + key)
+    if _is_disallowed_upstream_repository(document.get('repository')):
+        problems.append(
+            f"{document.get('repository')!r} is a NumericBridge repository, not an upstream repair target")
     body = document.get('body_markdown', '')
     for text in (document.get('title', ''), body):
         for match in PLACEHOLDER.finditer(text):

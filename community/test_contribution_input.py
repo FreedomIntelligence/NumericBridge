@@ -450,6 +450,13 @@ class TypedContributionTests(unittest.IsolatedAsyncioTestCase):
         noisy_hw['items'][0]['sides'][0]['hardware'] = 'NVIDIA H20Z / 132 SM / 143771 MiB / PCI ID 0x232C10DE'
         with self.assertRaises(ValidationError):
             compile_contribution(noisy_hw, {'mode': 'anonymous'})
+        # 6. NumericBridge itself is never an upstream repair target
+        for bad_repo in ('FreedomIntelligence/NumericBridge', 'freedomintelligence/numericbridge',
+                         'FreedomIntelligence/NumericBridge-admin', 'FreedomIntelligence/NumericBridge-site'):
+            self_pr = deepcopy(base)
+            self_pr['items'][2]['target']['repository'] = bad_repo
+            with self.subTest(bad_repo=bad_repo), self.assertRaises(ValidationError):
+                Contribution.model_validate(self_pr)
 
 
 if __name__ == '__main__':

@@ -17,8 +17,14 @@ import re
 import subprocess
 from urllib.parse import quote
 
-from .contribution_contract import COMMIT
-from .pr_draft import DEFAULT_HEADINGS, NUMERICBRIDGE_CASES_URL, NUMERICBRIDGE_REPO_URL
+from .contribution_contract import COMMIT, require_upstream_repository
+from .pr_draft import (
+    DEFAULT_HEADINGS,
+    LEGACY_NUMERICBRIDGE_CASES_URL,
+    NUMERICBRIDGE_CASES_URL,
+    NUMERICBRIDGE_REPO_URL,
+    render_pr_footer,
+)
 
 
 _REPO = re.compile(r'[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]{1,100}')
@@ -30,7 +36,10 @@ _HTML = re.compile(r'<(?:!--|[!?]|/?[A-Za-z][A-Za-z0-9-]*(?=\s|/?>))')
 _PLACEHOLDER = re.compile(r'\b(?:TODO|TBD|FIXME|XXX)\b|<fill[^>]*>|\{\{[^}]+\}\}|(?:Fixes|Closes)\s+#\s*$', re.I)
 _FOOTNOTE = re.compile(r'\[\^[^\]\s]+\]')
 _NESTED_STRUCTURE = re.compile(r'^\s*(?:(?:[-*+] |\d+[.)] )\s*)+(?:[#>]|`{3,}|~{3,})')
-_FOOTER_MARKER = re.compile(r'<\s*/?sub\s*>|Diagnosed and verified with|Discovered by', re.I)
+_FOOTER_MARKER = re.compile(
+    r'<\s*/?sub\s*>|Diagnosed and verified with|Discovered by|NumericBridge Community|numericbridge-logo\.svg',
+    re.I,
+)
 _SELF_ATTESTATION = re.compile(
     r'(?im)\bsigned-off-by\s*:|^\s*(?:[-*+]\s+)?(?:i|we)\s+(?:have\s+)?(?:'
     r'(?:personally\s+(?:reviewed|review|ran|run|tested|verified)|reviewed\s+every\s+(?:line|change)|'
@@ -63,6 +72,7 @@ def _slug(value):
     owner, repo = value.split('/')
     if len(owner) > 39 or repo in ('.', '..'):
         raise ValueError('repository must be an owner/repo slug')
+    require_upstream_repository(value)
     return value
 
 
@@ -373,11 +383,13 @@ def _credit(attribution):
     raise ValueError('Invalid authorized contributor name or mode')
 
 
-def _footer(credit):
+def _footer(credit, *, footer_style='branded', cases_url=NUMERICBRIDGE_CASES_URL):
+    if footer_style == 'branded':
+        return render_pr_footer(credit, escape_markdown=True)
     identity = credit.get('name', '').replace('_', '\\_')
     suffix = f' · Discovered by {identity}' if identity else ''
     return (f'---\n<sub>Diagnosed and verified with [NumericBridge]({NUMERICBRIDGE_REPO_URL}) · '
-            f'[Case Library]({NUMERICBRIDGE_CASES_URL}){suffix}</sub>')
+            f'[Case Library]({cases_url}){suffix}</sub>')
 
 
 def _visible(line):
@@ -461,7 +473,8 @@ def _claim_consistency(checks, contents):
 
 
 def render_pr(*, repository, base_branch, target_commit, title, template_path=None,
-              section_contents, checks, attribution, trusted_repos, allow_unverified_default=False):
+              section_contents, checks, attribution, trusted_repos, allow_unverified_default=False,
+              _footer_style='branded', _cases_url=NUMERICBRIDGE_CASES_URL):
     """Build one strict draft; section_contents are indexed in inspect_template order."""
     if (not isinstance(title, str) or not title.strip() or title.strip() != title or len(title) > 120
             or any(ord(c) < 32 or ord(c) == 127 for c in title) or _has_placeholder(title)
@@ -492,7 +505,7 @@ def render_pr(*, repository, base_branch, target_commit, title, template_path=No
         for section, content in zip(sections, contents):
             fixed = '\n'.join(section['fixed']).strip('\n')
             parts.append('\n\n'.join(part for part in (section['line'], content, fixed) if part))
-        parts.append(_footer(credit))
+        parts.append(_footer(credit, footer_style=_footer_style, cases_url=_cases_url))
         body = '\n\n'.join(part for part in parts if part) + '\n'
     if metadata['format_status'] == 'unverified_default':
         pending.extend(('template_body', 'upstream_checklist'))
@@ -520,13 +533,20 @@ def verify_pr(document, *, attribution, trusted_repos):
     if not isinstance(source, dict) or set(source) != _SOURCE_KEYS:
         raise ValueError('Strict PR verification requires the complete structured source')
     if document.get('format_status') == 'unverified_default':
-        expected = render_pr(**source, attribution=attribution, trusted_repos={}, allow_unverified_default=True)
+        render_kwargs = dict(attribution=attribution, trusted_repos={}, allow_unverified_default=True)
     else:
-        expected = render_pr(**source, attribution=attribution, trusted_repos=trusted_repos)
+        render_kwargs = dict(attribution=attribution, trusted_repos=trusted_repos)
+    expected = render_pr(**source, **render_kwargs)
     # Python equality treats e.g. True and 1 as equal; compare exact JSON types.
     try:
         canonical = lambda value: json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False)
-        same = canonical(expected) == canonical(document)
+        actual_json = canonical(document)
+        same = canonical(expected) == actual_json
+        if not same:
+            for legacy_cases_url in (LEGACY_NUMERICBRIDGE_CASES_URL, NUMERICBRIDGE_CASES_URL):
+                legacy = render_pr(**source, **render_kwargs, _footer_style='legacy', _cases_url=legacy_cases_url)
+                if canonical(legacy) == actual_json:
+                    return legacy
     except (TypeError, ValueError) as exc:
         raise ValueError('Strict PR draft must contain only valid JSON values') from exc
     if not same:

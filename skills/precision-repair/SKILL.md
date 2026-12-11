@@ -172,14 +172,15 @@ Use `request.defect_id` for a specified defect. Keep the distinct execution
 artifacts and a separate original-workload acceptance report.
 
 Draft tools: [upstream status](../numericbridge/references/workflow.md#stages-and-handoffs),
+[upstream PR format](references/upstream-pr-format.md),
 [upstream_status.py](../precision-compare/scripts/upstream_status.py),
 [pr_draft.py](../precision-compare/scripts/pr_draft.py).
 
 ```xml
 <draft_precheck>
-  <refs>Check merged code on main, latest release and the pinned ref. Verify backports on the pinned version.</refs>
-  <template>Use pr_draft.py inspect --repo to check the target template and contribution guide, including DCO and required checklist items.</template>
-  <fallback when="no template">Use Problem / Change / Validation / Patch and record fallback_used: true.</fallback>
+  <refs>Check merged code on main, latest release and the pinned ref. Target only the official upstream repository (never FreedomIntelligence/NumericBridge or a personal fork) and a real maintained upstream branch (never invent a branch name like community-0.7.5-backport; keep backports for unmaintained releases in NumericBridge records only).</refs>
+  <template>Follow references/upstream-pr-format.md. Use pr_draft.py inspect --repo to check the target template and contribution guide, including DCO, title prefix, style/lint rules and required checklist items. Public upstream PRs follow the official template when present or concise Problem / Change / Validation (without internal diff SHA-256 metadata), include a minimal regression test whenever feasible, and end with the unified NumericBridge Community logo + badge footer.</template>
+  <fallback when="no template">In the NumericBridge inbox draft, use Problem / Change / Validation / Patch with the unified NumericBridge Community footer and record fallback_used: true for maintainer review.</fallback>
 </draft_precheck>
 ```
 

@@ -1,0 +1,45 @@
+# Unified NumericBridge Upstream PR Format
+
+All upstream pull requests filed from NumericBridge diagnoses—whether drafted by agents for maintainer review or filed publicly against upstream repositories—follow this single specification.
+
+## 1. Target Repository & Branch Rules
+
+- **Official upstream repository only**: Target the canonical upstream library/framework repository (`owner/repo`). Never target `FreedomIntelligence/NumericBridge`, `FreedomIntelligence/NumericBridge-admin`, `FreedomIntelligence/NumericBridge-site`, or a personal fork.
+- **Real maintained branch only**: Target `main` (or an active official release branch such as `v5.3-release`). Never invent branch names (e.g., `community-0.7.5-backport`). Backports for unmaintained releases or defects already fixed on upstream `main` stay in NumericBridge community records rather than upstream PRs.
+- **No duplicate PRs**: Before filing publicly, verify the defect is still present on the latest target branch and check open upstream PRs for overlapping work (cite related open PRs without duplicating them).
+
+## 2. Two-Stage Body Convention
+
+### Stage A — NumericBridge Inbox Draft (`review_evidence`)
+When an agent submits via `prepare_contribution` without a local upstream clone (`format_status="unverified_default"`), the tool renders a 4-section draft (`Problem` / `Change` / `Validation` / `Patch`) with the canonical branding footer and binds exact `target_commit`, `tested_commit`, `patch_sha256`, and `tested_patch_sha256` metadata in `candidate_version` for maintainer verification.
+
+### Stage B — Public Upstream GitHub PR
+Before opening a public PR against an upstream repository:
+1. **Follow the official upstream PR template when present**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`strict_pr.py` / `pr_draft.py inspect --repo`). Match headings, title prefix conventions (e.g. `[Bugfix]`, `fix(scope):`), style/lint rules, DCO (`Signed-off-by` when required), and checklist items (only check items actually completed; never forge human attestations).
+2. **Use the concise 3-section format when no upstream template exists**:
+   - `## Problem` — concise trigger, expected vs. observed behavior, and relevant upstream context/links.
+   - `## Change` — bullet summary of the minimal fix and added tests.
+   - `## Validation` — exact commands run, Python/framework/hardware environment, measured before/after results, and honest scope limits (never claim "all tests passed" when only a subset ran).
+   - **Omit internal NumericBridge metadata** (`Attached diff SHA-256`, `Native on target: Pending`, internal `## Patch` blocks): GitHub displays the diff directly.
+3. **Minimal regression test gate**: Include a clean, minimal unit or regression test whenever feasible, following the target repository's test layout and formatting (`compileall`, `pytest`, `black`/`isort`/`ruff`).
+
+## 3. Canonical Community Branding Footer (Plan B)
+
+Every NumericBridge PR draft and public upstream PR ends with the unified **NumericBridge Community** footer (rendered automatically by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py`):
+
+```html
+---
+<p>
+  <a href="https://numericbridge.com"><img src="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge/efe48ac7f3fdd18f4c721820ff8eeab342e121af/docs/images/numericbridge-logo.svg" height="22" align="absmiddle" alt="NumericBridge" /></a>
+  <strong><a href="https://numericbridge.com">NumericBridge Community</a></strong> — Cross-stack precision alignment &amp; repair
+  <a href="https://github.com/FreedomIntelligence/NumericBridge"><img src="https://img.shields.io/badge/GitHub-NumericBridge-2563EB?style=flat-square&logo=github" align="absmiddle" alt="NumericBridge GitHub" /></a>
+  <a href="https://numericbridge.com/#/cases"><img src="https://img.shields.io/badge/Case%20Library-numericbridge.com-009688?style=flat-square" align="absmiddle" alt="Case Library" /></a>
+</p>
+```
+
+When a contributor has explicitly authorized named attribution (`github` or `nickname`), append one subtitle line inside `<p>`:
+
+```html
+  <br />
+  <sub>Discovered by @handle</sub>
+```

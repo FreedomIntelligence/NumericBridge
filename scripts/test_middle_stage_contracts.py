@@ -391,6 +391,44 @@ class CaseStateMiddleStageAndWorkflowModeTests(unittest.TestCase):
         sides_idx = acc_argv.index('--sides')
         self.assertEqual(acc_argv[sides_idx + 1:sides_idx + 3], ['ascend-910c', 'cpu-fp64'])
 
+    def test_diagnosis_state_and_pr_draft_reject_numericbridge_as_upstream_target(self):
+        from tools.pr_draft import check as check_pr_draft, scaffold as scaffold_pr_draft
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / 'diagnosis.json'
+            state = diagnosis.init(state_path, acceptance=dict(verdict='fail', profile='nb-default-v1', failing=['mae'], route='diagnose'))
+            hid = diagnosis.add(state, 'Opt-in FP32 lm_head policy', 'Compare lm_head dtype')
+            diagnosis.record(state, hid, 'primary_cause_confirmed', 'Confirmed policy sensitivity')
+            diagnosis.conclude(state, 'expected_policy', 'Precision policy difference')
+            for bad_repo in ('FreedomIntelligence/NumericBridge',
+                             'https://github.com/FreedomIntelligence/NumericBridge.git',
+                             'FreedomIntelligence/NumericBridge-admin',
+                             'freedomintelligence/numericbridge-site'):
+                with self.subTest(bad_repo=bad_repo):
+                    with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
+                        diagnosis.decide(state, hid, 'numerical_policy', 'pr_draft_main', 'benefit_measured',
+                                         repository=bad_repo, target_branch='main', draft='draft.json')
+                    with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
+                        scaffold_pr_draft(
+                            dict(decision='pr_draft_main', repository=bad_repo, target_branch='main', reason='benefit_measured'),
+                            dict(title='Example', problem='P', change='C', reproducer='R', validation='V', patch='diff'),
+                        )
+                    report = check_pr_draft(dict(repository=bad_repo, base_branch='main', title='Example',
+                                                 body_markdown='## Problem\n\nP\n', guidance_urls=[], pending_checks=[]))
+                    self.assertEqual(report['status'], 'problems')
+                    self.assertTrue(any('not an upstream repair target' in p for p in report['problems']), report)
+
+            # Audit also catches tampered diagnosis.json targeting NumericBridge.
+            state.setdefault('decisions', {})[hid] = dict(
+                hypothesis=hid, statement='Opt-in policy', status='confirmed', ownership='library_defect',
+                decision='pr_draft_main', reason='still_present', repository='FreedomIntelligence/NumericBridge',
+                target_branch='main', draft='draft.json', checks={}, draft_status='incomplete',
+            )
+            audit_res = diagnosis.audit(state)
+            self.assertEqual(audit_res['status'], 'incomplete')
+            self.assertTrue(any('not an upstream repair target' in p for p in audit_res['problems']), audit_res)
+
 
 if __name__ == '__main__':
     unittest.main()
