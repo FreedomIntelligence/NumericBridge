@@ -12,8 +12,10 @@ Start from the workload, reference, observation points and available evidence.
 Read only the recipe for the requested workload:
 
 - [Inference](references/inference.md): scores, distributions, cache stages.
+- [Diffusion & video generation](references/diffusion.md): DiT single-step outputs, final latents, decoded pixels/frames (`nb-diffusion-v1`).
 - [SFT, full / LoRA](references/sft.md): objectives, gradients, stored updates.
 - [RL](references/rl.md): trajectories, objectives, updates.
+- [CPU reference](references/cpu-reference.md): single-accelerator vs. CPU FP64/FP32 planning, RAM checks and serving-engine CPU rules.
 
 Read [comparison](references/comparison.md) for tools, shared execution and
 metric definitions, and [layerwise](references/layerwise.md) only when the scope

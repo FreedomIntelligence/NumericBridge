@@ -3,7 +3,7 @@
 Call: evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()); CLI: python scripts/acceptance.py --report R.json [--report ...] --output NEW.json
 Input: Comparator reports (target scores, distributions, gradients/updates), optional scalar/exact checks and same-side noise reports.
 Output: verdict pass|gap|fail|noise_limited|incomplete, route, per-check values, limits and noise exceedance.
-Requires: Standard library; default profile nb-default-v1; a user profile replaces selected limits and is labeled source=user.
+Requires: Standard library; default profiles nb-default-v1 and nb-diffusion-v1; a user profile replaces selected limits and is labeled source=user.
 
 Details:
 Verdicts: pass = every applicable check within the optimize target; gap = within
@@ -15,8 +15,9 @@ covered (route recover_capture). passed is true for pass and gap.
 
 Report kinds read: target-scores (compare_target_scores), distributions
 (compare_distributions), tensor reports with stage gradients|postclip-gradients|
-updates (compare_tensors, metrics mode), and compare_arrays/compare_trees reports
-given with a stage (--array-report STAGE PATH; API: add "stage" to the dict).
+updates|diffusion-step|diffusion-latent|diffusion-pixel (compare_tensors, metrics
+mode), and compare_arrays/compare_trees reports given with a stage
+(--array-report STAGE PATH; API: add "stage" to the dict).
 Observation-stage tensor reports are diagnostic and not judged. Adapter-produced inputs:
   {"kind":"scalar-metrics","metrics":{CHECK:value},"objective_pairs":{NAME:[a,b]}}
     CHECK is a profile check (e.g. advantage_max_abs, optimizer_recompute_rel);
@@ -98,6 +99,36 @@ FP32_LIMITS = {
     'optimizer_recompute_rel': (1e-5, 1e-6), 'advantage_max_abs': (1e-5, 1e-6),
 }
 DEFAULT_PROFILE = dict(id='nb-default-v1', min_top1_positions=100, decisive_margin=0.1, tensor_norm_floor=0.01)
+DIFFUSION_KINDS = {
+    'diffusion_step_cosine': 'min', 'diffusion_step_rel_l2': 'max', 'diffusion_step_norm_ratio': 'range',
+    'diffusion_latent_cosine': 'min', 'diffusion_latent_rel_l2': 'max', 'diffusion_latent_norm_ratio': 'range',
+    'diffusion_pixel_cosine': 'min', 'diffusion_pixel_rel_l2': 'max',
+    'frame_ssim_mean': 'min', 'frame_ssim_min': 'min', 'frame_psnr_mean': 'min',
+    'temporal_diff_cosine': 'min',
+}
+DIFFUSION_BF16_LIMITS = {
+    'diffusion_step_cosine': (0.995, 0.999), 'diffusion_step_rel_l2': (0.10, 0.02),
+    'diffusion_step_norm_ratio': ([0.97, 1.03], [0.99, 1.01]),
+    'diffusion_latent_cosine': (0.98, 0.995), 'diffusion_latent_rel_l2': (0.20, 0.05),
+    'diffusion_latent_norm_ratio': ([0.95, 1.05], [0.99, 1.01]),
+    'diffusion_pixel_cosine': (0.98, 0.995), 'diffusion_pixel_rel_l2': (0.15, 0.04),
+    'frame_ssim_mean': (0.95, 0.985), 'frame_ssim_min': (0.90, 0.97),
+    'frame_psnr_mean': (30.0, 38.0), 'temporal_diff_cosine': (0.95, 0.99),
+}
+DIFFUSION_FP32_LIMITS = {
+    'diffusion_step_cosine': (0.9999, 0.99999), 'diffusion_step_rel_l2': (1e-3, 1e-4),
+    'diffusion_step_norm_ratio': ([0.999, 1.001], [0.9999, 1.0001]),
+    'diffusion_latent_cosine': (0.999, 0.9999), 'diffusion_latent_rel_l2': (1e-2, 1e-3),
+    'diffusion_latent_norm_ratio': ([0.995, 1.005], [0.999, 1.001]),
+    'diffusion_pixel_cosine': (0.999, 0.9999), 'diffusion_pixel_rel_l2': (1e-2, 1e-3),
+    'frame_ssim_mean': (0.99, 0.998), 'frame_ssim_min': (0.98, 0.995),
+    'frame_psnr_mean': (45.0, 55.0), 'temporal_diff_cosine': (0.995, 0.999),
+}
+ALL_KINDS = {**KINDS, **DIFFUSION_KINDS}
+BUILTIN_PROFILES = {
+    'nb-default-v1': dict(DEFAULT_PROFILE),
+    'nb-diffusion-v1': dict(id='nb-diffusion-v1', tensor_norm_floor=0.01),
+}
 EXECUTION_MODES = ('stock', 'patched', 'operator_policy')
 ROUTES = dict(pass_='deliver', gap='optimize_optional', fail='diagnose',
               noise_limited='stabilize', incomplete='recover_capture')
@@ -121,12 +152,33 @@ def _number(value):
     return float(value) if type(value) in (int, float) and math.isfinite(value) else None
 
 
-def _limits(profile, dtype):
-    table = {k: tuple(copy.deepcopy(v)) for k, v in BF16_LIMITS.items()}
+def _resolve_profile(profile):
+    """Return (settings, source, base_id) for None, a built-in profile name, or a user dict."""
+    if profile is None:
+        return dict(DEFAULT_PROFILE), 'default', 'nb-default-v1'
+    if isinstance(profile, str):
+        if profile not in BUILTIN_PROFILES:
+            raise ValueError('unknown built-in profile: ' + profile)
+        return dict(BUILTIN_PROFILES[profile]), 'default', profile
+    if not isinstance(profile, dict):
+        raise ValueError('profile must be a built-in name or JSON object')
+    base_id = profile.get('base', 'nb-diffusion-v1' if profile.get('id') == 'nb-diffusion-v1' else 'nb-default-v1')
+    if base_id not in BUILTIN_PROFILES:
+        raise ValueError('unknown base profile: ' + str(base_id))
+    settings = {**BUILTIN_PROFILES[base_id], **profile}
+    return settings, 'user', base_id
+
+
+def _limits(profile, dtype, base_id='nb-default-v1'):
+    if base_id == 'nb-diffusion-v1':
+        bf16_base, fp32_base, allowed_kinds = DIFFUSION_BF16_LIMITS, DIFFUSION_FP32_LIMITS, DIFFUSION_KINDS
+    else:
+        bf16_base, fp32_base, allowed_kinds = BF16_LIMITS, FP32_LIMITS, KINDS
+    table = {k: tuple(copy.deepcopy(v)) for k, v in bf16_base.items()}
     if dtype == 'fp32':
-        table.update({k: tuple(copy.deepcopy(v)) for k, v in FP32_LIMITS.items()})
+        table.update({k: tuple(copy.deepcopy(v)) for k, v in fp32_base.items()})
     for name, limit in (profile.get('limits') or {}).items():
-        if name not in KINDS or not isinstance(limit, dict) or set(limit) - {'accept', 'optimize'}:
+        if name not in allowed_kinds or not isinstance(limit, dict) or set(limit) - {'accept', 'optimize'}:
             raise ValueError('invalid profile limit: ' + str(name))
         accept = limit.get('accept', table[name][0])
         table[name] = (accept, limit.get('optimize', accept))
@@ -143,9 +195,11 @@ def _within(kind, value, limit):
 
 def _error(name, value):
     """Error magnitude used for noise exceedance (larger is worse)."""
-    if KINDS[name] == 'min':
+    if name == 'frame_psnr_mean':
+        return max(0.0, 100.0 - value)
+    if ALL_KINDS[name] == 'min':
         return 1 - value
-    if KINDS[name] == 'range':
+    if ALL_KINDS[name] == 'range':
         return abs(value - 1)
     return value
 
@@ -219,9 +273,18 @@ def _metrics(report, profile, optimizer, label):
                 events = report.get('events')
                 if events and events.get('side_a') != events.get('side_b'):
                     exact.append(('optimizer_events', False, events))
+            elif stage in ('diffusion-step', 'diffusion-latent', 'diffusion-pixel'):
+                en = _number(g.get('error_norm'))
+                scale = max(abs(a), abs(b)) if (a is not None and b is not None) else (abs(a) if a is not None else (abs(b) if b is not None else None))
+                rel_l2 = (en / scale) if (en is not None and scale) else (0.0 if en == 0.0 else None)
+                prefix = stage.replace('-', '_')
+                values.append((f'{prefix}_cosine', cos, None))
+                values.append((f'{prefix}_rel_l2', rel_l2, None))
+                if stage in ('diffusion-step', 'diffusion-latent'):
+                    values.append((f'{prefix}_norm_ratio', b / a if a else None, None))
     elif kind == 'scalar-metrics':
         for name, value in (report.get('metrics') or {}).items():
-            if name not in KINDS:
+            if name not in ALL_KINDS:
                 raise ValueError(f'{label}: unknown scalar check {name}')
             values.append((name, value, None))
         for name, pair in (report.get('objective_pairs') or {}).items():
@@ -318,9 +381,9 @@ def evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()
         expected_sides = tuple(expected_sides)
         if len(expected_sides) != 2 or any(not isinstance(side, str) or not side.strip() for side in expected_sides) or expected_sides[0] == expected_sides[1]:
             raise ValueError('expected_sides needs two distinct side IDs')
-    source = 'user' if profile else 'default'
-    profile = {**DEFAULT_PROFILE, **(profile or {})}
-    limits = _limits(profile, dtype)
+    profile, source, base_id = _resolve_profile(profile)
+    limits = _limits(profile, dtype, base_id)
+    active_kinds = {k: ALL_KINDS[k] for k in limits}
     reports = list(reports)
     by_label = dict(reports)
     if len(reports) != len(by_label):
@@ -333,7 +396,7 @@ def evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()
             gaps.append(dict(report=label, reason=reason))
             continue
         values, _, unavailable = _metrics(report, profile, optimizer, label)
-        comparable = [(name, value, note) for name, value, note in values if name in KINDS and value is not None]
+        comparable = [(name, value, note) for name, value, note in values if name in active_kinds and value is not None]
         if require_numeric and (unavailable or not comparable):
             gaps.append(dict(report=label, reason=unavailable or 'no comparable repeat metrics'))
         for name, value, note in comparable:
@@ -349,7 +412,7 @@ def evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()
         if unavailable:
             gaps.append(dict(report=label, reason=unavailable))
         elif require_numeric and report.get('kind') != 'exact-checks' and not any(
-                name in KINDS and value is not None for name, value, _ in values):
+                name in active_kinds and value is not None for name, value, _ in values):
             gaps.append(dict(report=label, reason='no comparable numerical metrics'))
         for name, ok, detail in exact:
             exact_rows.append(dict(report=label, name=name, result='pass' if ok else 'fail', **({'detail': detail} if detail else {})))
@@ -357,19 +420,19 @@ def evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()
             row = dict(report=label, name=name, value=value)
             if note is not None:
                 row['detail'] = note
-            if name not in KINDS or value is None:
+            if name not in active_kinds or value is None:
                 row['result'] = 'not_applicable'
                 checks.append(row)
                 continue
             accept, optimize = limits[name]
-            row.update(kind=KINDS[name], accept=accept, optimize=optimize)
-            row['result'] = 'pass' if _within(KINDS[name], value, optimize) else 'gap' if _within(KINDS[name], value, accept) else 'fail'
+            row.update(kind=active_kinds[name], accept=accept, optimize=optimize)
+            row['result'] = 'pass' if _within(active_kinds[name], value, optimize) else 'gap' if _within(active_kinds[name], value, accept) else 'fail'
             if (key := _noise_key(label, name, note)) in noise_values:
                 n = noise_values[key]
                 row['noise'] = n
                 err, nerr = _error(name, value), _error(name, n)
                 row['exceedance'] = err / nerr if nerr else (None if err else 1.0)
-                if row['result'] == 'fail' and not _within(KINDS[name], n, accept):
+                if row['result'] == 'fail' and not _within(active_kinds[name], n, accept):
                     row['result'] = 'noise_limited'
             checks.append(row)
     if require_numeric and not any(row['result'] != 'not_applicable' for row in checks):
@@ -401,8 +464,8 @@ def evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()
 
 def criterion_sha256(profile=None, dtype='bf16', optimizer='adaptive', *, require_numeric=True):
     """Hash the chosen acceptance criterion before the first observation."""
-    settings = {**DEFAULT_PROFILE, **(profile or {})}
-    criterion = dict(profile=settings, limits=_limits(settings, dtype), source='user' if profile else 'default',
+    settings, source, base_id = _resolve_profile(profile)
+    criterion = dict(profile=settings, limits=_limits(settings, dtype, base_id), source=source,
                      dtype=dtype, optimizer=optimizer, require_numeric=require_numeric)
     return hashlib.sha256(json.dumps(criterion, sort_keys=True, separators=(',', ':'),
                                     allow_nan=False).encode('utf-8')).hexdigest()
@@ -443,7 +506,7 @@ def main(argv=None):
     parser.add_argument('--exact-report', help='required exact checks and missing coverage for a formal plan')
     parser.add_argument('--noise-for', action='append', nargs=2, default=[], metavar=('PRIMARY', 'REPEAT'))
     parser.add_argument('--sides', nargs=2, metavar=('LEFT', 'RIGHT'))
-    parser.add_argument('--profile')
+    parser.add_argument('--profile', help='built-in profile name (nb-default-v1|nb-diffusion-v1) or user profile JSON path')
     parser.add_argument('--dtype', default='bf16', choices=('bf16', 'fp16', 'fp32'))
     parser.add_argument('--optimizer', default='adaptive', choices=('adaptive', 'sgd'))
     parser.add_argument('--tested-identity', type=Path, help='capture identity JSON to embed in the report')
@@ -456,7 +519,10 @@ def main(argv=None):
     parser.add_argument('--output')
     args = parser.parse_args(argv)
     try:
-        profile = _load(args.profile) if args.profile else None
+        if args.profile:
+            profile = args.profile if args.profile in BUILTIN_PROFILES else _load(args.profile)
+        else:
+            profile = None
         if args.criterion_only:
             if any((args.report, args.array_report, args.exact_report, args.noise_for, args.tested_identity,
                     args.execution_mode, args.side_modifications, args.output)):

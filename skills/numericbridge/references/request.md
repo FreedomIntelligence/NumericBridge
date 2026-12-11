@@ -10,7 +10,7 @@ for this case. It does not define the execution procedure.
 | Field | How to use it |
 | --- | --- |
 | `mode="prepare-only"` | Prepare locally only. Do not connect to runners, probe remote hosts, or allocate devices, even if one side or an optional field is filled. |
-| `mode="verify-before-run"` | With both `a-access` and `b-access` present, verify the handoff before executing. Use only the specified authorized accounts or queues and cards or quotas. If either runner entry is missing, stay in preparation mode. |
+| `mode="verify-before-run"` | With both `a-access` and `b-access` present (or only `a-access` for a single-platform card-vs-CPU comparison), verify the handoff before executing. Use only the specified authorized accounts or queues and cards or quotas. If a required runner entry is missing, stay in preparation mode. |
 | `routine-setup` = `allow` | Authorizes the [environment stage](workflow.md#prepare-the-environment) within the specified resources, including case-private workspace, compatible cache or environment reuse, approved pinned public models and dependencies, and permitted node-local compiler scratch. It does not authorize changes to shared software or bypassing host/network rules. |
 | `background-run` = `allow` | Authorizes [bounded continuation](../../precision-compare/references/automation.md#bind-and-run) of the same case in the granted resources, using a platform-approved supervisor or queue. It does not grant more resources, unbounded retries, or permission to send a contribution. |
 | `extra-limits` | Apply any narrower operator restrictions together with platform, queue, network and budget limits. If no extra time cap is given, use applicable platform limits and the workflow's bounded execution; do not demand a new user cap just to start an otherwise authorized run. |
@@ -36,7 +36,7 @@ prompt. Preserve settled grants and restrictions on resume; recheck only changes
     <approval>Ask before changing shared systems or moving private data outside authorized hosts.</approval>
     <exchange when="cross-host inference">If authorized, record allowed fields, source, peer and local comparison destination once. Default: no private transfer. A peer inventory grant does not permit sending scores to the peer or posting to the community; bind the exact per-run artifacts before export.</exchange>
     <fallback>Try in-scope alternatives or wait for busy devices. Report partial results if budget ends.</fallback>
-    <acceptance>Use nb-default-v1. Do not ask for thresholds or change them after observing results.</acceptance>
+    <acceptance>Use nb-default-v1 for LLM/SFT/RL or nb-diffusion-v1 for diffusion/video generation. Do not ask for thresholds or change them after observing results.</acceptance>
     <decisions>Choose routine setup, capture, controls and retries within the grant. Log material choices.</decisions>
   </boundaries>
 

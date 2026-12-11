@@ -113,7 +113,8 @@ Methods: [capture](../../precision-compare/SKILL.md#collect), [default batch](..
   <capture>Align inputs, start state and capture points. Record intended differences.</capture>
   <capture>Reuse valid records. If no dataset is supplied, use the same default batch and order.</capture>
   <rule>Pair online RL at matching histories. Disagreement does not identify the wrong side.</rule>
-  <check>Use independent A/B captures (or workflow.py init --mode cpu-fp64 for single-side vs CPU FP64 reference), observed dtype, nb-default-v1 and exact checks.</check>
+  <check>Use independent A/B captures (or workflow.py init --mode cpu-ref / --mode cpu-fp64 after tools/cpu_reference.py plan for single-side vs deterministic CPU reference), observed accelerator dtype, nb-default-v1 (or nb-diffusion-v1 for diffusion/video generation) and exact checks.</check>
+  <check when="single-side accelerator vs CPU">Run tools/cpu_reference.py plan first to check RAM headroom (fp64 vs fp32) and CPU backend rules. Do not port accelerator-only serving engines (vLLM, vLLM-Ascend, SGLang, TensorRT-LLM, MindIE-LLM) to CPU; use native PyTorch/Transformers/Diffusers eager CPU on identical weights and inputs and record the intentional backend difference.</check>
   <check>Pass --execution-mode stock|patched|operator_policy (and --side-modifications when either side deviates from stock) to acceptance.py so non-stock runs are never confused with stock baselines.</check>
   <check>Bind same-side repeats to their primary reports with --noise-for.</check>
   <transfer when="inference evidence must cross hosts">Use the approved minimal exchange protocol. Only top-100 ID inventories go to the authorized peer; only verified reviewer-addressed summaries go to the authorized comparison destination. Keep raw logs and full rows in place. No transfer without the specific grant.</transfer>

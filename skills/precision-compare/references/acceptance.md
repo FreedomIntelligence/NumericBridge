@@ -71,6 +71,23 @@ it does not attest runners or rerun the workload.
 | Optimizer recomputation relative error | ≤ 1e-3 | ≤ 1e-5 |
 | Advantage max abs (rewards equal) | ≤ 1e-3 | ≤ 1e-5 |
 
+## Diffusion & video generation limits (`nb-diffusion-v1`, BF16, same checkpoint & noise)
+
+Use `--profile nb-diffusion-v1` (see [diffusion recipe](diffusion.md)) for DiT /
+diffusion / flow-matching image and video models. FP32 paths automatically use
+tighter `DIFFUSION_FP32_LIMITS`.
+
+| Check | Stage / Source | Accept | Optimize |
+|---|---|---|---|
+| DiT single-step cosine / rel L2 | `diffusion-step` | ≥ 0.995 / ≤ 0.10 | ≥ 0.999 / ≤ 0.02 |
+| DiT single-step norm ratio | `diffusion-step` | [0.97, 1.03] | [0.99, 1.01] |
+| Final latent $z_0$ cosine / rel L2 | `diffusion-latent` | ≥ 0.98 / ≤ 0.20 | ≥ 0.995 / ≤ 0.05 |
+| Final latent $z_0$ norm ratio | `diffusion-latent` | [0.95, 1.05] | [0.99, 1.01] |
+| Decoded pixel cosine / rel L2 | `diffusion-pixel` | ≥ 0.98 / ≤ 0.15 | ≥ 0.995 / ≤ 0.04 |
+| Frame SSIM mean / min | `scalar-metrics` | ≥ 0.95 / ≥ 0.90 | ≥ 0.985 / ≥ 0.97 |
+| Frame PSNR mean (dB) | `scalar-metrics` | ≥ 30 | ≥ 38 |
+| Video temporal diff cosine | `scalar-metrics` | ≥ 0.95 | ≥ 0.99 |
+
 Pass `--dtype` as the lower-precision compute dtype of the two sides. FP32 paths
 use the tighter `FP32_LIMITS` in the tool; FP16 uses BF16 limits. Give
 `compare_arrays`/`compare_trees` reports as `--array-report STAGE PATH`.

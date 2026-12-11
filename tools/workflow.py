@@ -693,13 +693,20 @@ def _compare_scripts():
     return Path('PRECISION_COMPARE_SCRIPTS')
 
 
-def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode='paired'):
+def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode='paired',
+              profile='nb-default-v1', cpu_dtype='fp64'):
     """Build a capture/comparison/acceptance skeleton with readiness checked in capture
     unless the corresponding side needs a separate preflight.
 
     mode='paired' compares two distinct hardware/framework sides A and B.
     mode='cpu-fp64' compares one target side against a deterministic CPU FP64 reference
     (pass one target side ID, or TARGET,cpu-fp64).
+    mode='cpu-ref' generalizes single-side vs deterministic CPU reference with
+    cpu_dtype='fp64'|'fp32' (side ID cpu-fp64 or cpu-fp32; run tools/cpu_reference.py
+    first to pick dtype and backend without OOM or unnecessary serving-engine CPU ports).
+    profile='nb-default-v1' builds standard LLM/SFT/RL stages;
+    profile='nb-diffusion-v1' builds DiT single-step and final-latent stages for
+    diffusion / video generation models (task='inference').
 
     Replace case-specific TODO commands and declare their inputs before execution.
     The repeat capture labels its manifests with a separate side ID (e.g. A-repeat).
@@ -707,17 +714,22 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     per-side conditions.
     """
     _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl')
-    _require(mode in ('paired', 'cpu-fp64'), 'mode must be paired|cpu-fp64')
+    _require(mode in ('paired', 'cpu-fp64', 'cpu-ref'), 'mode must be paired|cpu-fp64|cpu-ref')
+    _require(profile in ('nb-default-v1', 'nb-diffusion-v1'), 'profile must be nb-default-v1|nb-diffusion-v1')
+    _require(profile != 'nb-diffusion-v1' or task == 'inference', 'nb-diffusion-v1 requires task=inference')
+    _require(cpu_dtype in ('fp64', 'fp32'), 'cpu_dtype must be fp64|fp32')
     _require(dtype is None or dtype in ('bf16', 'fp16', 'fp32'), 'formal acceptance dtype must be bf16|fp16|fp32')
     sides = list(sides)
-    if mode == 'cpu-fp64':
+    cpu_side = None
+    if mode in ('cpu-fp64', 'cpu-ref'):
+        cpu_side = 'cpu-fp64' if mode == 'cpu-fp64' else f'cpu-{cpu_dtype}'
         if len(sides) == 1:
-            _require(sides[0] != 'cpu-fp64', 'cpu-fp64 mode requires a distinct target side ID')
-            sides = [sides[0], 'cpu-fp64']
-        _require(len(sides) == 2 and 'cpu-fp64' in sides and len(set(sides)) == 2,
-                 'cpu-fp64 mode requires one target side ID (or TARGET,cpu-fp64)')
-        target = next(s for s in sides if s != 'cpu-fp64')
-        sides = [target, 'cpu-fp64']
+            _require(sides[0] != cpu_side, f'{mode} mode requires a distinct target side ID')
+            sides = [sides[0], cpu_side]
+        _require(len(sides) == 2 and cpu_side in sides and len(set(sides)) == 2,
+                 f'{mode} mode requires one target side ID (or TARGET,{cpu_side})')
+        target = next(s for s in sides if s != cpu_side)
+        sides = [target, cpu_side]
     _require(len(sides) == 2 and len(set(sides)) == 2 and all(ID.fullmatch(s) for s in sides), 'two distinct side IDs required')
     _require(len(set(preflight_sides)) == len(preflight_sides) and all(s in sides for s in preflight_sides),
              'preflight sides must be distinct members of --sides')
@@ -728,10 +740,15 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     for side in sides:
         preflight = f'preflight-{side}'
         execution = f'environments/{side}.json'
-        cmd = 'TODO-cpu-fp64-reference-command' if (mode == 'cpu-fp64' and side == 'cpu-fp64') else 'TODO-capture-command'
+        cmd = f'TODO-{cpu_side}-reference-command' if (cpu_side and side == cpu_side) else 'TODO-capture-command'
+        if profile == 'nb-diffusion-v1':
+            cap_outputs = dict(packet='capture', step_tensors='capture/step-tensors.json',
+                               latent_tensors='capture/latent-tensors.json', tensors='capture/tensors.json')
+        else:
+            cap_outputs = dict(packet='capture', scores='capture/scores.json', tensors='capture/tensors.json')
         capture = dict(id=f'capture-{side}', skill='precision-compare', side=side, depends_on=[],
                        argv=[cmd, '--output', '{run}/capture'], execution=execution,
-                       inputs=['inputs'], outputs=dict(packet='capture', scores='capture/scores.json', tensors='capture/tensors.json'),
+                       inputs=['inputs'], outputs=cap_outputs,
                        timeout=3600)
         if side in preflight_sides:
             stages.append(dict(id=preflight, skill='framework-adapt', side=side,
@@ -754,8 +771,9 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     left, right = captures[a]['id'], captures[b]['id']
     exact_contract = 'contracts/exact-checks.json'
     exact_args = ['TODO-exact-check-command', '--contract', '{root}/' + exact_contract]
+    exact_outputs = ('step_tensors', 'latent_tensors') if profile == 'nb-diffusion-v1' else ('scores', 'tensors')
     for flag, stage_id in (('side-a', left), ('side-b', right)):
-        for output in ('scores', 'tensors'):
+        for output in exact_outputs:
             exact_args += [f'--{flag}-{output}', f'{{artifact:{stage_id}:{output}}}']
     exact = dict(id='check-exact', skill='precision-compare', depends_on=[left, right],
                  argv=exact_args + ['--output', '{run}/report.json'], inputs=[exact_contract],
@@ -770,11 +788,17 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
                                      '--side-b', f'{{artifact:{right}:{output}}}', '--exit-zero', '--output', '{run}/report.json'],
                     inputs=[contract, *(str(scripts / file) for file in (tool, helper, 'conditions.py', '_core.py'))],
                     outputs=dict(report='report.json'), timeout=1800)
-    kinds = [('scores', 'compare_target_scores.py', 'contracts/scores.json', 'scores')]
-    if task == 'inference':
-        kinds.append(('distributions', 'compare_distributions.py', 'contracts/distributions.json', 'tensors'))
+    if profile == 'nb-diffusion-v1':
+        kinds = [
+            ('diffusion-step', 'compare_tensors.py', 'contracts/diffusion-step.json', 'step_tensors'),
+            ('diffusion-latent', 'compare_tensors.py', 'contracts/diffusion-latent.json', 'latent_tensors'),
+        ]
     else:
-        kinds.append(('gradients', 'compare_tensors.py', 'contracts/gradients.json', 'tensors'))
+        kinds = [('scores', 'compare_target_scores.py', 'contracts/scores.json', 'scores')]
+        if task == 'inference':
+            kinds.append(('distributions', 'compare_distributions.py', 'contracts/distributions.json', 'tensors'))
+        else:
+            kinds.append(('gradients', 'compare_tensors.py', 'contracts/gradients.json', 'tensors'))
     comparisons = [compare(*k) for k in kinds]
     noise = [compare(k[0] + '-noise', *k[1:], right=repeat['id']) for k in kinds]
     stages += comparisons + noise
@@ -784,14 +808,21 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     for primary, repeat_comparison in zip(comparisons, noise):
         reports += ['--noise-for', f"{{artifact:{primary['id']}:report}}",
                     f"{{artifact:{repeat_comparison['id']}:report}}"]
+    acc_argv = py('acceptance.py') + reports + ['--exact-report', '{artifact:check-exact:report}',
+               '--sides', a, b, '--dtype', dtype or 'TODO-comparison-dtype']
+    if profile != 'nb-default-v1':
+        acc_argv += ['--profile', profile]
+    acc_argv += ['--exit-zero', '--output', '{run}/acceptance.json']
     stages.append(dict(id='acceptance', skill='precision-compare', depends_on=[exact['id'], *(c['id'] for c in comparisons + noise)],
-                       argv=py('acceptance.py') + reports + ['--exact-report', '{artifact:check-exact:report}',
-                            '--sides', a, b, '--dtype', dtype or 'TODO-comparison-dtype', '--exit-zero',
-                             '--output', '{run}/acceptance.json'], inputs=[str(scripts / 'acceptance.py')],
+                       argv=acc_argv, inputs=[str(scripts / 'acceptance.py')],
                        outputs=dict(acceptance='acceptance.json'), timeout=600, acceptance_output='acceptance'))
     workload = dict(task=task, sides=list(sides))
     if mode != 'paired':
         workload['mode'] = mode
+        if mode == 'cpu-ref':
+            workload['cpu_dtype'] = cpu_dtype
+    if profile != 'nb-default-v1':
+        workload['profile'] = profile
     return dict(schema_version=1, id=plan_id or f'{task}-{a}-{b}', root='.', budget_seconds=4 * 3600,
                 workload=workload, stages=stages)
 
@@ -833,8 +864,12 @@ def main(argv=None):
     parser.add_argument('--task')
     parser.add_argument('--sides')
     parser.add_argument('--dtype', choices=('bf16', 'fp16', 'fp32'), help='observed comparison dtype (init only)')
-    parser.add_argument('--mode', choices=('paired', 'cpu-fp64'),
-                        help='paired two-side comparison (default) or single-side vs cpu-fp64 reference (init only)')
+    parser.add_argument('--mode', choices=('paired', 'cpu-fp64', 'cpu-ref'),
+                        help='paired two-side comparison (default) or single-side vs CPU reference (init only)')
+    parser.add_argument('--profile', choices=('nb-default-v1', 'nb-diffusion-v1'),
+                        help='built-in acceptance profile (init only; default nb-default-v1)')
+    parser.add_argument('--cpu-dtype', choices=('fp64', 'fp32'),
+                        help='CPU reference precision for --mode cpu-ref (init only; default fp64)')
     parser.add_argument('--preflight', action='append', default=[], metavar='SIDE',
                         help='add a separate preflight for this side (init only; repeatable)')
     parser.add_argument('--id')
@@ -849,14 +884,16 @@ def main(argv=None):
         if args.command == 'init':
             _require(args.task and args.sides and args.output, 'init requires --task, --sides A,B and --output')
             plan = init_plan(args.task, args.sides.split(','), args.id, preflight_sides=args.preflight,
-                             dtype=args.dtype, mode=args.mode or 'paired')
+                             dtype=args.dtype, mode=args.mode or 'paired',
+                             profile=args.profile or 'nb-default-v1', cpu_dtype=args.cpu_dtype or 'fp64')
             with Path(args.output).open('x') as stream:
                 json.dump(plan, stream, indent=2)
                 stream.write('\n')
             print(json.dumps(dict(plan=str(Path(args.output).resolve()), todo=[s['id'] for s in plan['stages']
                                   if any(x.startswith('TODO') for x in s['argv'])])))
             return 0
-        _require(not args.preflight and args.dtype is None and args.mode is None, '--preflight, --dtype and --mode apply to init')
+        _require(not args.preflight and args.dtype is None and args.mode is None and args.profile is None and args.cpu_dtype is None,
+                 '--preflight, --dtype, --mode, --profile and --cpu-dtype apply to init')
         _require(args.plan and args.workspace, 'run/status/watch require --plan and --workspace')
         if args.command == 'watch':
             _require(not args.refresh and args.time_budget_seconds is None, 'watch does not refresh or replace its time budget')
