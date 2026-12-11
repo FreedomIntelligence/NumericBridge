@@ -82,6 +82,6 @@ class PublicIntakeTests(unittest.TestCase):
         with TestClient(create_app(self.inbox, TOKEN)) as disabled:
             self.assertEqual(disabled.post(PUBLIC_PATH).status_code, 404)
 
-    def test_default_public_pending_limit_is_100(self):
-        self.assertEqual(PUBLIC_PENDING_LIMIT, 100)
-        self.assertEqual(self.inbox.public_pending_limit(), 100)
+    def test_default_public_pending_limit_is_500(self):
+        self.assertEqual(PUBLIC_PENDING_LIMIT, 500)
+        self.assertEqual(self.inbox.public_pending_limit(), 500)

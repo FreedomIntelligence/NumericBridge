@@ -23,7 +23,7 @@ from .records.submission import (DIGEST, Submissions, add_catalog_site_argument,
 ROOT = Path(__file__).resolve().parent.parent
 PATH = '/v1/submissions'
 PUBLIC_PATH = '/v1/public-submissions'
-PUBLIC_PENDING_LIMIT = 100
+PUBLIC_PENDING_LIMIT = 500
 PUBLIC_PENDING_LIMIT_ENV = 'NUMERICBRIDGE_PUBLIC_PENDING_LIMIT'
 MAX_BODY = 1280 * 1024
 MAX_RECEIPT = 4096
