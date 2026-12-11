@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from tools.contribution_contract import require_upstream_repository
+from tools.contribution_contract import require_upstream_base_branch, require_upstream_repository
 
 from .records.submission import MAX_EVIDENCE_FILES, encode
 
@@ -214,6 +214,7 @@ class PatchTarget(Record):
     @model_validator(mode='after')
     def check_repository(self):
         require_upstream_repository(self.repository)
+        require_upstream_base_branch(self.base_branch)
         return self
 
 

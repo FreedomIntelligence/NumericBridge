@@ -457,6 +457,18 @@ class TypedContributionTests(unittest.IsolatedAsyncioTestCase):
             self_pr['items'][2]['target']['repository'] = bad_repo
             with self.subTest(bad_repo=bad_repo), self.assertRaises(ValidationError):
                 Contribution.model_validate(self_pr)
+        # 7. Version tags and invented backport branches are rejected as base_branch
+        for bad_branch in ('v0.15.0', '0.7.5', 'v4.57.1', 'community-0.7.5-backport', 'local-fix', 'tags/v0.15.0'):
+            bad_br = deepcopy(base)
+            bad_br['items'][2]['target']['base_branch'] = bad_branch
+            with self.subTest(bad_branch=bad_branch), self.assertRaises(ValidationError):
+                Contribution.model_validate(bad_br)
+        # Real maintained release branches still validate cleanly
+        for ok_branch in ('main', 'master', 'releases/v1.0.0', 'v5.3-release'):
+            good_br = deepcopy(base)
+            good_br['items'][2]['target']['base_branch'] = ok_branch
+            with self.subTest(ok_branch=ok_branch):
+                Contribution.model_validate(good_br)
 
 
 if __name__ == '__main__':

@@ -62,6 +62,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import sys
 
 LABELS = ('config_mismatch', 'config_corrected', 'replay_invalid', 'local_source_candidate',
@@ -87,6 +88,11 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge-admin',
     'freedomintelligence/numericbridge-site',
 })
+_TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
+_DISALLOWED_BASE_BRANCH = re.compile(
+    r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
+    re.I,
+)
 
 
 def _is_disallowed_upstream_repository(repository):
@@ -101,6 +107,13 @@ def _is_disallowed_upstream_repository(repository):
     if cleaned.lower().endswith('.git'):
         cleaned = cleaned[:-4]
     return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
+
+
+def _is_disallowed_base_branch(base_branch):
+    if not isinstance(base_branch, str) or not base_branch.strip():
+        return False
+    cleaned = base_branch.strip()
+    return bool(_TAG_LIKE_BRANCH.fullmatch(cleaned) or _DISALLOWED_BASE_BRANCH.search(cleaned))
 
 
 def _now():
@@ -262,6 +275,11 @@ def decide(state, hid, ownership, decision, reason, repository=None, component=N
         raise ValueError(
             f'{repository!r} is a NumericBridge repository, not an upstream repair target; '
             'record case-local operator policies in the evaluation instead of targeting NumericBridge')
+    if decision in DRAFT_DECISIONS and _is_disallowed_base_branch(target_branch):
+        raise ValueError(
+            f'{target_branch!r} looks like a version tag or invented backport branch, not a real upstream PR base branch; '
+            'use decision=record_only with reason=fixed_upstream_no_target when upstream main is already fixed and no '
+            'maintained release branch exists')
     entry = dict(hypothesis=hid, statement=h['statement'], status=h['status'], ownership=ownership,
                  decision=decision, reason=reason, repository=repository, component=component,
                  target_branch=target_branch, upstream=upstream, pinned_ref=pinned_ref, fixed_in=fixed_in,
@@ -299,8 +317,14 @@ def audit(state, *, case_dir=None):
             missing = [k for k in ('repository', 'target_branch', 'draft') if not d.get(k)]
             if missing:
                 problems.append(f"{hid}: {d['decision']} needs " + ', '.join(missing))
+            elif _is_disallowed_base_branch(d.get('target_branch')):
+                problems.append(
+                    f"{hid}: {d.get('target_branch')!r} looks like a version tag or invented backport branch, "
+                    'not a real upstream PR base branch')
             elif case_dir is not None and _resolve_file(case_dir, d['draft']) is None:
                 problems.append(f"{hid}: draft file missing or empty: {d['draft']!r}")
+            if d['decision'] == 'backport_draft' and not d.get('upgrade_blocker'):
+                problems.append(f'{hid}: backport_draft requires an explicit upgrade_blocker')
             if d.get('draft_status') != 'complete':
                 incomplete.append(dict(hypothesis=hid, missing=[k for k in DRAFT_CHECKS
                                                                 if d['checks'].get(k) not in ('pass', 'na')]))

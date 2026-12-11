@@ -429,6 +429,33 @@ class CaseStateMiddleStageAndWorkflowModeTests(unittest.TestCase):
             self.assertEqual(audit_res['status'], 'incomplete')
             self.assertTrue(any('not an upstream repair target' in p for p in audit_res['problems']), audit_res)
 
+            # Tags and invented backport branches are rejected as target_branch for PR drafts.
+            for bad_branch in ('v0.15.0', '0.7.5', 'community-0.7.5-backport'):
+                with self.subTest(bad_branch=bad_branch):
+                    with self.assertRaisesRegex(ValueError, 'version tag or invented backport branch'):
+                        diagnosis.decide(state, hid, 'library_defect', 'backport_draft', 'fixed_upstream_backport',
+                                         repository='axolotl-ai-cloud/axolotl', target_branch=bad_branch,
+                                         fixed_in='v0.16.0', upgrade_blocker='pinned container', draft='draft.json')
+                    with self.assertRaisesRegex(ValueError, 'version tag or invented backport branch'):
+                        scaffold_pr_draft(
+                            dict(decision='backport_draft', repository='axolotl-ai-cloud/axolotl',
+                                 target_branch=bad_branch, reason='fixed_upstream_backport',
+                                 fixed_in='v0.16.0', upgrade_blocker='pinned container'),
+                            dict(title='Backport', problem='P', change='C', reproducer='R', validation='V', patch='diff'),
+                        )
+                    report = check_pr_draft(dict(repository='axolotl-ai-cloud/axolotl', base_branch=bad_branch,
+                                                 title='Backport', body_markdown='## Problem\n\nP\n',
+                                                 guidance_urls=[], pending_checks=[]))
+                    self.assertEqual(report['status'], 'problems')
+                    self.assertTrue(any('version tag or invented backport branch' in p for p in report['problems']), report)
+
+            # Fixed on main without a real release branch cleanly records fixed_upstream_no_target.
+            diagnosis.decide(state, hid, 'library_defect', 'record_only', 'fixed_upstream_no_target',
+                             repository='axolotl-ai-cloud/axolotl', upstream=dict(main='fixed', pinned='present'),
+                             fixed_in='v0.16.0')
+            ok_audit = diagnosis.audit(state)
+            self.assertEqual(ok_audit['status'], 'ok', ok_audit)
+
 
 if __name__ == '__main__':
     unittest.main()

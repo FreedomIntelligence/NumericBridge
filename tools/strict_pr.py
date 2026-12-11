@@ -17,7 +17,7 @@ import re
 import subprocess
 from urllib.parse import quote
 
-from .contribution_contract import COMMIT, require_upstream_repository
+from .contribution_contract import COMMIT, require_upstream_base_branch, require_upstream_repository
 from .pr_draft import (
     DEFAULT_HEADINGS,
     LEGACY_NUMERICBRIDGE_CASES_URL,
@@ -149,6 +149,7 @@ def _target(repository, target_commit, trusted_repos, base_branch):
         if (not isinstance(base_branch, str) or not base_branch or base_branch.startswith(('-', 'refs/'))
                 or _git(repo, 'check-ref-format', f'refs/heads/{base_branch}', allow_fail=True).returncode):
             raise ValueError('base_branch must be a valid short Git branch name')
+        require_upstream_base_branch(base_branch)
         ref = f'refs/remotes/origin/{base_branch}'
         remote_tip = _git(repo, 'show-ref', '--verify', '--quiet', ref, allow_fail=True)
         if remote_tip.returncode == 1 and b'origin' not in _git(repo, 'remote').stdout.splitlines():
@@ -296,8 +297,10 @@ def _inspect(*, repository, target_commit, template_path, trusted_repos, base_br
         _slug(repository)
         if not isinstance(target_commit, str) or not COMMIT.fullmatch(target_commit):
             raise ValueError('target_commit must be a full lowercase Git object ID')
-        if base_branch is not None and not _valid_branch_name(base_branch):
-            raise ValueError('base_branch must be a valid short Git branch name')
+        if base_branch is not None:
+            if not _valid_branch_name(base_branch):
+                raise ValueError('base_branch must be a valid short Git branch name')
+            require_upstream_base_branch(base_branch)
         if template_path is not None:
             raise ValueError('template_path requires a configured trusted offline upstream repository')
         proof = dict(target_commit=target_commit, path=None, sha256=None, source='numericbridge_default')

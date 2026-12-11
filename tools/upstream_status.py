@@ -65,16 +65,26 @@ def check(repo, refs, paths=(), pattern=None, patch=None, log_grep=(), fetch=Fal
     rows = []
     for ref in refs:
         resolved = None
+        ref_kind = None
         candidates = (ref,)
         if not ref.startswith('refs/') and not re.fullmatch(r'[a-fA-F0-9]{40}|[a-fA-F0-9]{64}', ref):
-            candidates = ('refs/tags/' + ref, 'refs/remotes/origin/' + ref, ref)
+            candidates = ('refs/tags/' + ref, 'refs/remotes/origin/' + ref, 'refs/heads/' + ref, ref)
         for candidate in candidates:
             out = _git(repo, 'rev-parse', '--verify', '--quiet', candidate + '^{commit}', check=False)
             if out.returncode == 0:
                 resolved = out.stdout.strip()
+                if candidate.startswith('refs/tags/'):
+                    ref_kind = 'tag'
+                elif candidate.startswith(('refs/remotes/origin/', 'refs/heads/')):
+                    ref_kind = 'branch'
+                elif re.fullmatch(r'[a-fA-F0-9]{40}|[a-fA-F0-9]{64}', candidate):
+                    ref_kind = 'commit'
+                else:
+                    ref_kind = 'other'
                 break
         if resolved is None:
-            rows.append(dict(ref=ref, commit=None, error='ref not found; fetch the repository'))
+            rows.append(dict(ref=ref, commit=None, ref_kind=None, pr_target_eligible=False,
+                             error='ref not found; fetch the repository'))
             continue
         files, matches = {}, []
         for path in paths:
@@ -84,8 +94,9 @@ def check(repo, refs, paths=(), pattern=None, patch=None, log_grep=(), fetch=Fal
                 for number, line in enumerate(show.stdout.splitlines(), 1):
                     if regex.search(line):
                         matches.append(dict(path=path, line=number, text=line.strip()[:160]))
-        row = dict(ref=ref, commit=resolved, files=files,
-                   present=(bool(matches) if regex and any(files.values()) else None), matches=matches[:20])
+        row = dict(ref=ref, commit=resolved, ref_kind=ref_kind, pr_target_eligible=ref_kind == 'branch',
+                   files=files, present=(bool(matches) if regex and any(files.values()) else None),
+                   matches=matches[:20])
         if patch:
             row['applies'] = _applies(repo, resolved, Path(patch).resolve())
             row['reverse_applies'] = _applies(repo, resolved, Path(patch).resolve(), reverse=True)

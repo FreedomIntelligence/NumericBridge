@@ -206,9 +206,16 @@ python scripts/diagnosis_state.py decisions --state diagnosis.json --output resu
   `unlocalized`. `environment` needs that clean-environment evidence or the
   recorded image name and digest; without either, use `unlocalized`.
 - **Decision** follows the upstream state: present on main → `pr_draft_main`;
-  fixed on main but present on the pinned ref → `backport_draft` for the
-  distribution the user installs; environment, adapter or matching-reference
-  results → `record_only`; nothing to share → `no_action`.
+  fixed on main but present on the pinned ref → **default to `record_only`
+  (`reason=fixed_upstream_no_target`) with `fixed_in`/`fixed_commit`** (and
+  `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` in
+  typed intake, with no upstream PR draft). Use `backport_draft` **only** when
+  an active maintained upstream release branch (`ref_kind="branch"`,
+  `pr_target_eligible=true` in `upstream_status.py` — never a version tag such
+  as `v0.15.0`, an invented name such as `community-0.7.5-backport`, or a frozen
+  historical branch) is confirmed AND an explicit `--upgrade-blocker` is
+  recorded; environment, adapter or matching-reference results → `record_only`;
+  nothing to share → `no_action`.
 - **Numerical policy** is decided by the reference first: when the model's
   reference implementation keeps higher precision than the library and the patch
   moves the operator closer to FP64, the decision is a draft with

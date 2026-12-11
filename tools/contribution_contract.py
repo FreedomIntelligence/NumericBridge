@@ -17,6 +17,11 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge-admin',
     'freedomintelligence/numericbridge-site',
 })
+_TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
+_DISALLOWED_BASE_BRANCH = re.compile(
+    r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
+    re.I,
+)
 
 
 def is_disallowed_upstream_repository(repository):
@@ -40,6 +45,25 @@ def require_upstream_repository(repository):
             f'{repository!r} is a NumericBridge repository, not an upstream repair target; '
             'keep case-local operator policies or examples in the evaluation record instead of a PR draft')
     return repository
+
+
+def is_disallowed_base_branch(base_branch):
+    """Return True when base_branch looks like a Git version tag or invented backport branch."""
+    if not isinstance(base_branch, str):
+        return False
+    cleaned = base_branch.strip()
+    if not cleaned:
+        return False
+    return bool(_TAG_LIKE_BRANCH.fullmatch(cleaned) or _DISALLOWED_BASE_BRANCH.search(cleaned))
+
+
+def require_upstream_base_branch(base_branch):
+    if is_disallowed_base_branch(base_branch):
+        raise ValueError(
+            f'{base_branch!r} looks like a version tag or invented backport branch, not a real upstream PR base branch; '
+            'if the fix is already on upstream main without an active maintained release branch, record '
+            'contribution_decision={"decision": "fixed_upstream", "fixed_in": ...} instead of a PatchCandidate')
+    return base_branch
 
 
 def require_target(delivery_target):

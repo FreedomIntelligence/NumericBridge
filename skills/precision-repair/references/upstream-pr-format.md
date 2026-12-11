@@ -5,7 +5,7 @@ All upstream pull requests filed from NumericBridge diagnoses—whether drafted 
 ## 1. Target Repository & Branch Rules
 
 - **Official upstream repository only**: Target the canonical upstream library/framework repository (`owner/repo`). Never target `FreedomIntelligence/NumericBridge`, `FreedomIntelligence/NumericBridge-admin`, `FreedomIntelligence/NumericBridge-site`, or a personal fork.
-- **Real maintained branch only**: Target `main` (or an active official release branch such as `v5.3-release`). Never invent branch names (e.g., `community-0.7.5-backport`). Backports for unmaintained releases or defects already fixed on upstream `main` stay in NumericBridge community records rather than upstream PRs.
+- **Real maintained branch only**: Target `main` (or an active maintained official release branch with `ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). Never target a Git version tag (e.g., `v0.15.0`, `0.7.5`), never invent a branch name (e.g., `community-0.7.5-backport`), and never target a frozen historical branch. When a defect is already fixed on upstream `main` and no active maintained release branch exists, default to `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` (no `PatchCandidate` / PR draft) so community users still get the upgrade path without unmergeable backport drafts.
 - **No duplicate PRs**: Before filing publicly, verify the defect is still present on the latest target branch and check open upstream PRs for overlapping work (cite related open PRs without duplicating them).
 
 ## 2. Two-Stage Body Convention

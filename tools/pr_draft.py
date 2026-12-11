@@ -72,6 +72,11 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge-admin',
     'freedomintelligence/numericbridge-site',
 })
+_TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
+_DISALLOWED_BASE_BRANCH = re.compile(
+    r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
+    re.I,
+)
 
 
 def _is_disallowed_upstream_repository(repository):
@@ -86,6 +91,13 @@ def _is_disallowed_upstream_repository(repository):
     if cleaned.lower().endswith('.git'):
         cleaned = cleaned[:-4]
     return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
+
+
+def _is_disallowed_base_branch(base_branch):
+    if not isinstance(base_branch, str) or not base_branch.strip():
+        return False
+    cleaned = base_branch.strip()
+    return bool(_TAG_LIKE_BRANCH.fullmatch(cleaned) or _DISALLOWED_BASE_BRANCH.search(cleaned))
 PR_TEMPLATE_CANDIDATES = (
     '.github/PULL_REQUEST_TEMPLATE.md',
     '.github/pull_request_template.md',
@@ -282,6 +294,10 @@ def scaffold(decision, sections, upstream=None, guidance_urls=(), repo=None, ref
         raise ValueError(
             f"{decision['repository']!r} is a NumericBridge repository, not an upstream repair target; "
             'keep case-local operator policies or examples in the evaluation record instead of a PR draft')
+    if _is_disallowed_base_branch(decision['target_branch']):
+        raise ValueError(
+            f"{decision['target_branch']!r} looks like a version tag or invented backport branch, "
+            'not a real upstream PR base branch; record fixed_upstream_no_target instead of a backport PR draft')
     for key in ('title', 'problem', 'change', 'reproducer', 'validation', 'patch'):
         if not str(sections.get(key, '')).strip():
             raise ValueError(f'sections need {key}')
@@ -383,6 +399,10 @@ def check(document):
     if _is_disallowed_upstream_repository(document.get('repository')):
         problems.append(
             f"{document.get('repository')!r} is a NumericBridge repository, not an upstream repair target")
+    if _is_disallowed_base_branch(document.get('base_branch')):
+        problems.append(
+            f"{document.get('base_branch')!r} looks like a version tag or invented backport branch, "
+            'not a real upstream PR base branch')
     body = document.get('body_markdown', '')
     for text in (document.get('title', ''), body):
         for match in PLACEHOLDER.finditer(text):

@@ -296,6 +296,16 @@ class StrictPRTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'not an upstream repair target'):
                     load_registry(config)
 
+    def test_rejects_version_tags_and_invented_backport_branches(self):
+        for bad_branch in ('v0.15.0', '0.7.5', 'community-0.7.5-backport', 'tags/v0.15.0'):
+            with self.subTest(bad_branch=bad_branch):
+                with self.assertRaisesRegex(ValueError, 'version tag or invented backport branch'):
+                    inspect_template(repository=SLUG, target_commit=self.commit, trusted_repos={},
+                                     base_branch=bad_branch, allow_unverified_default=True)
+                with self.assertRaisesRegex(ValueError, 'version tag or invented backport branch'):
+                    self.render(base_branch=bad_branch, trusted_repos={}, allow_unverified_default=True,
+                                section_contents=['A problem.', 'A change.', 'A validation.', 'A patch.'])
+
 
 if __name__ == '__main__':
     unittest.main()

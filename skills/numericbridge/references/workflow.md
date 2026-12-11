@@ -49,7 +49,7 @@ Tools: [workflow plan](../../precision-compare/references/comparison.md#shared-t
     <check>Use upstream_status.py in a local clone. Check merged main, latest release and the pinned ref.</check>
     <check>Inspect the template at the resolved target commit, not at a PR ref.</check>
     <rule>Open PRs are related work, not merged fixes. Do not change draft scope to avoid them.</rule>
-    <route when="fixed on main but present on pin">Prefer upgrade; verify a backport draft for the installed version.</route>
+    <route when="fixed on main but present on pin">Prefer upgrade and default to decision=record_only (reason=fixed_upstream_no_target) with contribution_decision={"decision":"fixed_upstream","fixed_in":"..."} rather than an upstream PR draft. Only create a backport_draft / PatchCandidate when upstream_status.py confirms an active maintained release branch (ref_kind="branch", pr_target_eligible=true — never a version tag like v0.15.0, an invented branch like community-*-backport, or a frozen historical branch) AND an explicit upgrade_blocker prevents upgrading.</route>
     <route when="present on main">Draft against main.</route>
     <output>First fixed release, merge commit and upgrade blocker.</output>
   </upstream_status>
