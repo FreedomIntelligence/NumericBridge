@@ -53,10 +53,12 @@ python tools/workflow.py init --task inference --profile nb-diffusion-v1 \
 
 Pass `compare_tensors.py` or `array_compare.py` reports using stages
 `diffusion-step`, `diffusion-latent`, and (when captured) `diffusion-pixel`,
-plus an optional `scalar-metrics` report for `frame_ssim_mean`,
-`frame_ssim_min`, `frame_psnr_mean`, and `temporal_diff_cosine`:
+plus a `scalar-metrics` report produced by [compare_media.py](../scripts/compare_media.py)
+for `frame_ssim_mean`, `frame_ssim_min`, `frame_psnr_mean`, and `temporal_diff_cosine`:
 
 ```sh
+python scripts/compare_media.py --side-a video-a.npy --side-b video-b.npy \
+  --sides A B --output media-scalars.json
 python scripts/acceptance.py --profile nb-diffusion-v1 \
   --array-report diffusion-step step-report.json \
   --array-report diffusion-latent latent-report.json \

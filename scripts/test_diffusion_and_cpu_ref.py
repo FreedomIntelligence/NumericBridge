@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(COMPARE_SCRIPTS))
 
 import acceptance  # noqa: E402
+import compare_media  # noqa: E402
 from tools.cpu_reference import plan_cpu_reference  # noqa: E402
 from tools.recipe_lookup import lookup_recipe  # noqa: E402
 from tools.workflow import init_plan  # noqa: E402
@@ -212,6 +213,36 @@ class RecipeLookupAndCannbotTests(unittest.TestCase):
         bad = dict(candidates=[dict(candidates['candidates'][0], name='baseline')])
         with self.assertRaises(ValueError):
             cannbot_handoff.ingest_cannbot_candidates(req, bad, base_spec=base_spec)
+
+
+class CompareMediaTests(unittest.TestCase):
+    def test_video_ssim_psnr_temporal_feeds_nb_diffusion_v1(self):
+        import numpy as np
+        rng = np.random.default_rng(7)
+        vid_a = rng.uniform(0.0, 1.0, size=(4, 24, 24, 3)).astype(np.float32)
+        vid_b = np.clip(vid_a + rng.normal(0.0, 0.002, size=vid_a.shape), 0.0, 1.0).astype(np.float32)
+        report = compare_media.compare_media(vid_a, vid_b, sides=('ascend-910c', 'nvidia-h200'))
+        self.assertEqual(report['kind'], 'scalar-metrics')
+        self.assertEqual(report['frames'], 4)
+        self.assertGreater(report['metrics']['frame_ssim_mean'], 0.99)
+        self.assertGreater(report['metrics']['frame_psnr_mean'], 45.0)
+        self.assertGreater(report['metrics']['temporal_diff_cosine'], 0.999)
+
+        exact = dict(kind='exact-checks', checks={'noise-sha256': True}, missing=[])
+        verdict = acceptance.evaluate([('media', report), ('exact', exact)],
+                                      profile='nb-diffusion-v1', dtype='bf16',
+                                      require_numeric=True, expected_sides=('ascend-910c', 'nvidia-h200'))
+        self.assertEqual(verdict['verdict'], 'pass')
+
+        # Degraded video should fail nb-diffusion-v1
+        vid_bad = np.clip(vid_a + rng.normal(0.0, 0.25, size=vid_a.shape), 0.0, 1.0).astype(np.float32)
+        bad_report = compare_media.compare_media(vid_a, vid_bad, sides=('ascend-910c', 'nvidia-h200'))
+        bad_verdict = acceptance.evaluate([('media', bad_report), ('exact', exact)],
+                                          profile='nb-diffusion-v1', dtype='bf16',
+                                          require_numeric=True, expected_sides=('ascend-910c', 'nvidia-h200'))
+        self.assertEqual(bad_verdict['verdict'], 'fail')
+        self.assertIn('frame_ssim_mean', bad_verdict['failing'])
+        self.assertIn('frame_psnr_mean', bad_verdict['failing'])
 
 
 if __name__ == '__main__':
