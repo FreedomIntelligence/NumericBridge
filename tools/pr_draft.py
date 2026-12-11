@@ -39,7 +39,7 @@ check: required fields present, no TODO/TBD placeholders, and body sections non-
 CLI exit: 0=written or check ok, 1=check found problems, 2=input error.
 """
 
-__all__ = ['inspect_repo', 'scaffold', 'check']
+__all__ = ['inspect_repo', 'scaffold', 'check', 'classify_filing_policy', 'ISSUE_FIRST_REPOSITORIES']
 import argparse
 import json
 from pathlib import Path
@@ -72,6 +72,15 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge-admin',
     'freedomintelligence/numericbridge-site',
 })
+ISSUE_FIRST_REPOSITORIES = frozenset({
+    'huggingface/transformers',
+    'huggingface/peft',
+    'vllm-project/vllm',
+    'vllm-project/vllm-ascend',
+    'modelscope/ms-swift',
+    'pytorch/pytorch',
+    'sgl-project/sglang',
+})
 _TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
 _DISALLOWED_BASE_BRANCH = re.compile(
     r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
@@ -79,18 +88,64 @@ _DISALLOWED_BASE_BRANCH = re.compile(
 )
 
 
-def _is_disallowed_upstream_repository(repository):
+def _normalize_repo_slug(repository):
     if not isinstance(repository, str):
-        return False
+        return ''
     cleaned = repository.strip()
-    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:'):
+    for prefix in ('https://github.com/', 'http://github.com/', 'git@github.com:',
+                   'https://gitcode.com/', 'http://gitcode.com/'):
         if cleaned.lower().startswith(prefix):
             cleaned = cleaned[len(prefix):]
             break
     cleaned = cleaned.strip('/')
     if cleaned.lower().endswith('.git'):
         cleaned = cleaned[:-4]
-    return cleaned.casefold() in DISALLOWED_UPSTREAM_REPOSITORIES
+    return cleaned.casefold()
+
+
+def _is_disallowed_upstream_repository(repository):
+    return _normalize_repo_slug(repository) in DISALLOWED_UPSTREAM_REPOSITORIES
+
+
+def classify_filing_policy(repository, *, requires_issue_link=False, introduces_public_api=False):
+    """Classify the recommended upstream filing flow for a target repository.
+
+    Tiers:
+    - rfc_or_case_library: new public API or Config-switch workarounds default to Case Library
+      recommended config (or an RFC/Feature Issue before any PR).
+    - issue_first: large/high-scrutiny repos or repos whose templates request a linked Issue —
+      open one concise Bug Issue first, wait for maintainer triage, then open a single PR with
+      `Fixes #<issue>`.
+    - direct_pr_allowed: smaller / direct-PR-friendly repos — follow CONTRIBUTING.md; a minimal
+      bugfix may open an Issue first or 1 focused PR directly (still paced, never burst-submitted).
+    """
+    slug = _normalize_repo_slug(repository)
+    if introduces_public_api:
+        return {
+            'tier': 'rfc_or_case_library',
+            'open_issue_first': True,
+            'max_concurrent_per_repo': 1,
+            'repository': slug or None,
+            'reason': 'New public API or Config-switch changes default to the Case Library (or an RFC Issue first).',
+        }
+    if slug in ISSUE_FIRST_REPOSITORIES or requires_issue_link:
+        why = (f'{slug} is a high-scrutiny upstream repository'
+               if slug in ISSUE_FIRST_REPOSITORIES
+               else 'Repository guidelines request a triaged/linked Issue')
+        return {
+            'tier': 'issue_first',
+            'open_issue_first': True,
+            'max_concurrent_per_repo': 1,
+            'repository': slug or None,
+            'reason': f'{why}; open 1 concise Bug Issue first and wait for maintainer triage before opening a PR.',
+        }
+    return {
+        'tier': 'direct_pr_allowed',
+        'open_issue_first': False,
+        'max_concurrent_per_repo': 1,
+        'repository': slug or None,
+        'reason': 'Check CONTRIBUTING.md; a minimal bugfix may open an Issue first or 1 focused PR directly (paced).',
+    }
 
 
 def _is_disallowed_base_branch(base_branch):
@@ -169,8 +224,8 @@ def _extract_headings(markdown):
     return [title for title, _ in _heading_sections(markdown)]
 
 
-def inspect_repo(repo, ref='HEAD'):
-    """Inspect a local target-repo clone at `ref` for PR templates and contribution guides."""
+def inspect_repo(repo, ref='HEAD', repository=None):
+    """Inspect a local target-repo clone at `ref` for PR/Issue templates and contribution guides."""
     repo = Path(repo)
     resolved_ref, commit = _resolve_ref(repo, ref)
     template_paths = []
@@ -180,6 +235,10 @@ def inspect_repo(repo, ref='HEAD'):
     for path in _git_ls(repo, resolved_ref, '.github/PULL_REQUEST_TEMPLATE'):
         if path.lower().endswith('.md') and path not in template_paths:
             template_paths.append(path)
+    issue_templates = [
+        path for path in _git_ls(repo, resolved_ref, '.github/ISSUE_TEMPLATE')
+        if path.lower().endswith(('.yml', '.yaml', '.md'))
+    ]
     contributing_paths = []
     for path in CONTRIBUTING_CANDIDATES:
         if _git_show(repo, resolved_ref, path) is not None and path not in contributing_paths:
@@ -201,12 +260,14 @@ def inspect_repo(repo, ref='HEAD'):
         'commit': commit,
         'has_pr_template': bool(template_paths),
         'pr_templates': template_paths,
+        'issue_templates': issue_templates,
         'template_headings': template_headings,
         'contributing_files': contributing_paths,
         'requires_dco': requires_dco,
         'requires_issue_link': requires_issue_link,
         'requires_tests': requires_tests,
         'requires_checklist': requires_checklist,
+        'filing_policy': classify_filing_policy(repository, requires_issue_link=requires_issue_link),
         'template_source': 'repository_template' if template_paths else 'numericbridge_default',
         'fallback_used': not bool(template_paths),
         'fallback_headings': list(DEFAULT_HEADINGS),
@@ -457,6 +518,7 @@ def main(argv=None):
     probe = commands.add_parser('inspect')
     probe.add_argument('--repo', required=True, type=Path)
     probe.add_argument('--ref', default='HEAD')
+    probe.add_argument('--repository', help='optional owner/repo slug for filing policy classification')
     make = commands.add_parser('scaffold')
     make.add_argument('--decisions', required=True, type=Path)
     make.add_argument('--hypothesis', required=True)
@@ -474,7 +536,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'inspect':
-            print(json.dumps(inspect_repo(args.repo, args.ref), indent=2, ensure_ascii=False))
+            print(json.dumps(inspect_repo(args.repo, args.ref, repository=args.repository), indent=2, ensure_ascii=False))
             return 0
         if args.command == 'check':
             result = check(json.loads(args.draft.read_text()))

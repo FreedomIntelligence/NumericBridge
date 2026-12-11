@@ -306,6 +306,32 @@ class StrictPRTests(unittest.TestCase):
                     self.render(base_branch=bad_branch, trusted_repos={}, allow_unverified_default=True,
                                 section_contents=['A problem.', 'A change.', 'A validation.', 'A patch.'])
 
+    def test_tiered_filing_policy_classification(self):
+        from tools.pr_draft import classify_filing_policy, inspect_repo
+
+        t1 = classify_filing_policy('huggingface/transformers')
+        self.assertEqual(t1['tier'], 'issue_first')
+        self.assertTrue(t1['open_issue_first'])
+        self.assertEqual(t1['max_concurrent_per_repo'], 1)
+
+        t1_url = classify_filing_policy('https://github.com/huggingface/peft.git')
+        self.assertEqual(t1_url['tier'], 'issue_first')
+
+        t1_guide = classify_filing_policy('axolotl-ai-cloud/axolotl', requires_issue_link=True)
+        self.assertEqual(t1_guide['tier'], 'issue_first')
+
+        t2 = classify_filing_policy('axolotl-ai-cloud/axolotl')
+        self.assertEqual(t2['tier'], 'direct_pr_allowed')
+        self.assertFalse(t2['open_issue_first'])
+
+        rfc = classify_filing_policy('axolotl-ai-cloud/axolotl', introduces_public_api=True)
+        self.assertEqual(rfc['tier'], 'rfc_or_case_library')
+        self.assertTrue(rfc['open_issue_first'])
+
+        info = inspect_repo(self.repo, ref='main', repository='huggingface/transformers')
+        self.assertEqual(info['filing_policy']['tier'], 'issue_first')
+        self.assertEqual(info['issue_templates'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
