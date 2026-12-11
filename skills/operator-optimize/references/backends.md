@@ -11,6 +11,30 @@ workload can run with it and without it.
 | vLLM-Ascend | The layer's `forward_oot`, or the registered `torch.ops` call it makes | triton-ascend, Ascend C |
 | Transformers | The modeling module's class method or kernel hook | Triton, CUDA, Ascend C |
 
+## Optional `cannbot` interface (Ascend NPU)
+
+Like `msprobe` for layerwise capture, `cannbot` is an optional Ascend kernel
+optimization backend with no hard runtime dependency. Use it only when targeting
+Ascend NPU and `cannbot` is available in the authorized environment:
+
+| Situation | Generator |
+|---|---|
+| Ascend NPU with `cannbot` available (CLI / MCP / skill) | Optional `cannbot` via [`cannbot_handoff.py`](../scripts/cannbot_handoff.py) |
+| Ascend NPU without `cannbot`, or simple elementwise/reduction ops | Direct `triton-ascend`, Ascend C, or `torch_npu` custom op |
+| GPU (CUDA / Triton) | Direct Triton or CUDA extension |
+
+Workflow when delegating to `cannbot`:
+
+1. Build a bounded request from `handoff.json` (`cannbot_handoff.py plan`) so
+   `cannbot` receives the exact shapes, operand SHA-256s, FP64 reference
+   semantics, precision bound, and attempt budget.
+2. Run `cannbot` inside the case-private directory only; do not modify shared
+   images or system CANN toolchains.
+3. Convert `cannbot`'s `candidates.json` back into a `kernel_check.py` spec
+   (`cannbot_handoff.py ingest`) and run `kernel_check.py` plus native
+   end-to-end verification. Self-reported scores from `cannbot` never replace
+   NumericBridge verification.
+
 ## Rules
 
 - Patch through a module the launcher imports from the case directory (a

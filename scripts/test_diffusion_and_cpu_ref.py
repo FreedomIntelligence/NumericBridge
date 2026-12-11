@@ -12,7 +12,12 @@ sys.path.insert(0, str(COMPARE_SCRIPTS))
 
 import acceptance  # noqa: E402
 from tools.cpu_reference import plan_cpu_reference  # noqa: E402
+from tools.recipe_lookup import lookup_recipe  # noqa: E402
 from tools.workflow import init_plan  # noqa: E402
+
+OPT_SCRIPTS = ROOT / 'skills' / 'operator-optimize' / 'scripts'
+sys.path.insert(0, str(OPT_SCRIPTS))
+import cannbot_handoff  # noqa: E402
 
 
 def _array_report(cosine, side_a_norm, side_b_norm, error_norm, stage, sides=('ascend-910c', 'nvidia-h200')):
@@ -150,6 +155,63 @@ class CpuReferencePlannerTests(unittest.TestCase):
         self.assertEqual(plan['cpu_dtype'], 'fp32')
         self.assertEqual(plan['scope_mode'], 'bounded-layer-or-window')
         self.assertEqual(plan['backend'], 'diffusers-eager-cpu')
+
+
+class RecipeLookupAndCannbotTests(unittest.TestCase):
+    def test_recipe_lookup_redirects_cpu_vllm_and_matches_diffusion(self):
+        cpu_vllm = lookup_recipe(hardware='CPU', task='inference', framework='vLLM')
+        self.assertTrue(cpu_vllm['matched'])
+        self.assertEqual(cpu_vllm['recipes'][0]['id'], 'vllm-inference-cpu-guard')
+        self.assertTrue(cpu_vllm['recipes'][0]['avoid_cpu_port'])
+
+        h3 = lookup_recipe(hardware='Ascend 910C', task='inference', framework='MiniMax-H3')
+        self.assertTrue(h3['matched'])
+        self.assertEqual(h3['recipes'][0]['profile'], 'nb-diffusion-v1')
+
+    def test_cannbot_plan_and_ingest_into_kernel_check_spec(self):
+        handoff = dict(
+            issue='H11',
+            operator=dict(name='fused_rmsnorm', side='A', call_site='vllm_ascend.ops.rmsnorm'),
+            shapes=[dict(tokens=47, hidden=5120, dtype='bf16', reduction=5120)],
+            reference_semantics=dict(source='transformers RMSNorm', precision='fp32 intermediate'),
+            operands=[dict(file='late-operands.npz', sha256='a' * 64)],
+            entry='required',
+        )
+        req = cannbot_handoff.plan_cannbot_task(
+            handoff,
+            output_dir='result/optimize/rmsnorm/cannbot',
+            target_device='Ascend 910C',
+            preferred_backend='triton-ascend',
+            bound=0.05,
+            cann_version='9.1.0',
+        )
+        self.assertEqual(req['kind'], 'cannbot-operator-request')
+        self.assertTrue(req['precision_contract']['precision_first'])
+        self.assertEqual(req['target']['cann_version'], '9.1.0')
+
+        base_spec = dict(
+            operator='fused_rmsnorm', dtype='bf16', reduction=5120,
+            cases=[dict(id='captured-0', shape_class='captured', reference='ref.npy',
+                        variants=dict(baseline='base.npy'))],
+            timing=dict(unit='ms', conditions=dict(host='ascend-01'), variants=dict(baseline=[1.2, 1.1])),
+        )
+        candidates = dict(candidates=[dict(
+            name='cannbot-triton-v1',
+            backend='triton-ascend',
+            source_files=['result/optimize/rmsnorm/cannbot/kernel.py'],
+            override_entry='cannbot_rmsnorm:install_override',
+            outputs={'captured-0': ['cand_r1.npy', 'cand_r2.npy']},
+            timing_ms=[0.95, 0.96],
+        )])
+        ingested = cannbot_handoff.ingest_cannbot_candidates(req, candidates, base_spec=base_spec)
+        self.assertIn('cannbot-triton-v1', ingested['kernel_spec']['cases'][0]['variants'])
+        self.assertEqual(ingested['kernel_spec']['timing']['variants']['cannbot-triton-v1'], [0.95, 0.96])
+        self.assertEqual(ingested['variants'][0]['producer'], 'cannbot')
+
+        # Reserved variant names must be rejected
+        bad = dict(candidates=[dict(candidates['candidates'][0], name='baseline')])
+        with self.assertRaises(ValueError):
+            cannbot_handoff.ingest_cannbot_candidates(req, bad, base_spec=base_spec)
 
 
 if __name__ == '__main__':

@@ -9,7 +9,16 @@ Start from the workload, reference, observation points and available evidence.
 
 ## Collect
 
-Read only the recipe for the requested workload:
+First check for a standard `hardware × task × framework` collection recipe using
+`tools/recipe_lookup.py --hardware HW --task TASK --framework FW` (backed by
+[recipes/index.json](references/recipes/index.json)):
+
+- [vLLM / serving engines](references/recipes/vllm-inference.md): NVIDIA, Ascend 910C, and the CPU redirect guard (`→ PyTorch eager CPU`).
+- [Transformers / PyTorch](references/recipes/transformers-inference-sft.md): NVIDIA, Ascend 910C, and CPU FP64/FP32.
+- [SFT & RL trainers](references/recipes/sft-trainers.md): LlamaFactory, Axolotl, ms-swift, TRL, OpenRLHF, Slime, MindSpeed.
+- [Diffusion & video generation](references/recipes/diffusion-generation.md): Diffusers / DiT / MiniMax H3 (`nb-diffusion-v1`).
+
+Then read only the task reference needed:
 
 - [Inference](references/inference.md): scores, distributions, cache stages.
 - [Diffusion & video generation](references/diffusion.md): DiT single-step outputs, final latents, decoded pixels/frames (`nb-diffusion-v1`).

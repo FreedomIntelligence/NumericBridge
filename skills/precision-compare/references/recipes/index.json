@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "description": "Standard precision collection recipes indexed by hardware_family x task x framework.",
+  "recipes": [
+    {
+      "id": "vllm-inference-ascend",
+      "hardware_families": ["ascend"],
+      "tasks": ["inference"],
+      "frameworks": ["vllm", "vllm-ascend", "vllm_ascend"],
+      "profile": "nb-default-v1",
+      "status": "standard",
+      "doc": "vllm-inference.md",
+      "recommended_backend": "vllm-ascend",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "VLLM_USE_V1": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "capture_points": ["prompt_logprobs", "output_logprobs", "full_vocab_union_top100"],
+      "pitfalls": [
+        "Bind node-local compiler/IPC scratch before launch; do not use shared filesystems for CANN/Triton caches.",
+        "Account for initial None in prompt_logprobs and chunked-prefill token offsets.",
+        "When testing ACLGraph vs eager, verify eager baseline first and record graph mode explicitly."
+      ]
+    },
+    {
+      "id": "vllm-inference-nvidia",
+      "hardware_families": ["nvidia"],
+      "tasks": ["inference"],
+      "frameworks": ["vllm"],
+      "profile": "nb-default-v1",
+      "status": "standard",
+      "doc": "vllm-inference.md",
+      "recommended_backend": "vllm-cuda",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+        "PYTHONHASHSEED": "0"
+      },
+      "capture_points": ["prompt_logprobs", "output_logprobs", "full_vocab_union_top100"],
+      "pitfalls": [
+        "Record exact attention backend (FlashAttention / FlashInfer / XFormers) and KV cache dtype.",
+        "Disable sampling processors (temperature=0 / greedy or raw logprobs before top_p/top_k)."
+      ]
+    },
+    {
+      "id": "vllm-inference-cpu-guard",
+      "hardware_families": ["cpu"],
+      "tasks": ["inference"],
+      "frameworks": ["vllm", "vllm-ascend", "vllm_ascend", "sglang", "tensorrt-llm", "mindie-llm", "lmdeploy"],
+      "profile": "nb-default-v1",
+      "status": "redirect-to-pytorch-cpu",
+      "doc": "vllm-inference.md",
+      "recommended_backend": "pytorch-transformers-eager-cpu",
+      "avoid_cpu_port": true,
+      "deterministic_env": {
+        "PYTHONHASHSEED": "0",
+        "TOKENIZERS_PARALLELISM": "false"
+      },
+      "capture_points": ["raw_logits_fp64_or_fp32", "target_logprobs", "full_vocab_union_top100"],
+      "pitfalls": [
+        "Do NOT spend budget compiling or porting vLLM/SGLang/TRT-LLM to CPU unless explicitly testing that engine's CPU backend.",
+        "Run tools/cpu_reference.py plan first to check RAM headroom (cpu-fp64 vs cpu-fp32) and align exact token IDs, BOS, and masks."
+      ]
+    },
+    {
+      "id": "transformers-inference-sft-all",
+      "hardware_families": ["nvidia", "ascend", "cpu"],
+      "tasks": ["inference", "sft"],
+      "frameworks": ["transformers", "pytorch", "torch", "peft", "accelerate"],
+      "profile": "nb-default-v1",
+      "status": "standard",
+      "doc": "transformers-inference-sft.md",
+      "recommended_backend": "native-eager",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "PYTHONHASHSEED": "0",
+        "TOKENIZERS_PARALLELISM": "false"
+      },
+      "capture_points": ["target_logprobs", "distributions", "loss_objective", "gradients", "updates"],
+      "pitfalls": [
+        "Freeze eval/no-grad for inference; disable dropout and fix batch/mask order for SFT.",
+        "Verify SDPA/eager attention backend explicitly; on Ascend/CUDA verify float32 matmul/reduction policies."
+      ]
+    },
+    {
+      "id": "sft-trainers-accelerator",
+      "hardware_families": ["nvidia", "ascend"],
+      "tasks": ["sft", "rl"],
+      "frameworks": ["llamafactory", "axolotl", "ms-swift", "trl", "openrlhf", "slime", "verl", "mindspeed", "mindspeed-llm"],
+      "profile": "nb-default-v1",
+      "status": "standard",
+      "doc": "sft-trainers.md",
+      "recommended_backend": "native-trainer",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "PYTHONHASHSEED": "0",
+        "TOKENIZERS_PARALLELISM": "false"
+      },
+      "capture_points": ["objective", "gradients", "postclip_gradients", "updates", "optimizer_recompute"],
+      "pitfalls": [
+        "Verify identical library versions across both sides (especially transformers, peft, accelerate, torch/torch-npu).",
+        "Disable data shuffling and dropout; capture per-step loss, global/per-tensor gradients, and parameter updates."
+      ]
+    },
+    {
+      "id": "diffusion-generation-all",
+      "hardware_families": ["nvidia", "ascend", "cpu"],
+      "tasks": ["inference"],
+      "frameworks": ["diffusers", "dit", "minimax-h3", "wan", "hunyuanvideo", "comfyui"],
+      "profile": "nb-diffusion-v1",
+      "status": "standard",
+      "doc": "diffusion-generation.md",
+      "recommended_backend": "native-diffusion-or-diffusers-cpu",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "PYTHONHASHSEED": "0"
+      },
+      "capture_points": ["diffusion-step", "diffusion-latent", "diffusion-pixel", "frame_ssim_psnr_temporal"],
+      "pitfalls": [
+        "Generate initial noise x_T once on CPU and share the exact .npy/.npz file across both sides.",
+        "Judge with --profile nb-diffusion-v1; isolate DiT denoising from VAE decode by replaying identical z_0 through both VAEs."
+      ]
+    }
+  ]
+}

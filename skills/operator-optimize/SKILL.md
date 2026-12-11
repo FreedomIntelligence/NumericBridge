@@ -10,6 +10,7 @@ Run tools from this skill directory. Each tool's `--help` gives its interface.
 | Step | Tool | Output |
 |---|---|---|
 | Measure variants against FP64 and each other | [kernel_check](scripts/kernel_check.py) | Per-variant error vs FP64 and the dtype floor, reproducibility, timing |
+| Optional Ascend kernel delegation (like `msprobe`) | [cannbot_handoff](scripts/cannbot_handoff.py) | Bounded `cannbot-request.json` and ingested `kernel_check.py` spec |
 
 Read the [handoff format](references/handoff.md) for the input and the
 [backend guide](references/backends.md) for loading a kernel without changing
@@ -39,8 +40,12 @@ diagnosis localizes an operator and only within the confirmed resource grant.
    each as a variant.
 3. **Write a kernel** when no cheap variant is within the bound, or when one is
    but costs speed. GPU: Triton first, CUDA when Triton cannot express it. NPU:
-   triton-ascend when available, otherwise Ascend C or a torch_npu custom
-   operator. Follow the model's reference semantics (reduction dtype, rounding
+   when `cannbot` is available in the environment (CLI, MCP, or skill), you may
+   optionally delegate Ascend C / `triton-ascend` kernel generation through
+   [`cannbot_handoff.py`](scripts/cannbot_handoff.py) (see
+   [backend guide](references/backends.md#optional-cannbot-interface-ascend-npu));
+   otherwise write `triton-ascend`, Ascend C, or a `torch_npu` custom operator
+   directly. Follow the model's reference semantics (reduction dtype, rounding
    point, epsilon placement, weight offset); higher precision than the reference
    is a separate variant, not a replacement.
 4. **Measure in stages.** Screen each tried variant on captured operands. For
