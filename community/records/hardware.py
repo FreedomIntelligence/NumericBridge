@@ -7,6 +7,8 @@ NAME_FIELDS = frozenset({'hardware', 'gpu_hardware', 'title', 'label'})
 SOURCE_FIELDS = frozenset({'source', 'sources', 'archive', 'evidence', 'provenance'})
 _H200_SKIP_KEYS = frozenset({
     'id', 'file', 'url', 'source', 'sources', 'archive', 'evidence', 'provenance', 'sha256', 'pointer',
+    'side', 'left', 'right', 'from', 'to', 'kind', 'case_id', 'comparison_id', 'repair_id', 'evaluation_id',
+    'baseline_side', 'candidate_side',
 })
 H200_ALIAS = re.compile(r'\bH20Z\b', re.IGNORECASE)
 B200_ALIAS = re.compile(r'(?<![a-z0-9_])([0-9]+x)?B20Z(?![a-z0-9_])', re.IGNORECASE | re.ASCII)
@@ -25,6 +27,8 @@ def _scrub_h200_display(value):
         result = {}
         for key, item in value.items():
             if key in _H200_SKIP_KEYS:
+                result[key] = deepcopy(item)
+            elif key == 'sides' and isinstance(item, list) and all(isinstance(x, str) for x in item):
                 result[key] = deepcopy(item)
             else:
                 result[key] = _scrub_h200_display(item)
