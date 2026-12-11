@@ -5,8 +5,41 @@ import re
 
 NAME_FIELDS = frozenset({'hardware', 'gpu_hardware', 'title', 'label'})
 SOURCE_FIELDS = frozenset({'source', 'sources', 'archive', 'evidence', 'provenance'})
+_H200_SKIP_KEYS = frozenset({
+    'id', 'file', 'url', 'source', 'sources', 'archive', 'evidence', 'provenance', 'sha256', 'pointer',
+})
 H200_ALIAS = re.compile(r'\bH20Z\b', re.IGNORECASE)
 B200_ALIAS = re.compile(r'(?<![a-z0-9_])([0-9]+x)?B20Z(?![a-z0-9_])', re.IGNORECASE | re.ASCII)
+
+
+def canonical_h200_text(text):
+    return H200_ALIAS.sub('H200', text) if isinstance(text, str) else text
+
+
+def _scrub_h200_display(value):
+    if isinstance(value, str):
+        return canonical_h200_text(value)
+    if isinstance(value, list):
+        return [_scrub_h200_display(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key in _H200_SKIP_KEYS:
+                result[key] = deepcopy(item)
+            else:
+                result[key] = _scrub_h200_display(item)
+        return result
+    return deepcopy(value)
+
+
+def canonical_h200_evaluation(record):
+    """Copy one evaluation, correcting H20Z to H200 in public display fields while preserving IDs and evidence pointers."""
+    return _scrub_h200_display(record)
+
+
+def canonical_h200_entity(row):
+    """Copy one relation entity, correcting H20Z to H200 in public display fields while preserving IDs and evidence pointers."""
+    return _scrub_h200_display(row)
 
 
 def normalize_hardware_names(value):

@@ -407,6 +407,8 @@ def check(document):
     for text in (document.get('title', ''), body):
         for match in PLACEHOLDER.finditer(text):
             problems.append(f'placeholder left: {match.group(0)!r}')
+        if re.search(r'\bH20Z\b', text, re.I):
+            problems.append('disallowed internal hardware alias H20Z found; use H200 instead')
     headings = []
     for heading, content in _heading_sections(body):
         headings.append(heading)
