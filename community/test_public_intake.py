@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from starlette.testclient import TestClient
 
-from community.intake import Inbox, MAX_BODY, PATH, PUBLIC_PATH, create_app
+from community.intake import Inbox, MAX_BODY, PATH, PUBLIC_PATH, PUBLIC_PENDING_LIMIT, create_app
 from community.records.submission import encode
 
 
@@ -81,3 +81,7 @@ class PublicIntakeTests(unittest.TestCase):
         self.assertEqual(self.client.post(PUBLIC_PATH, headers={'Authorization': 'Bearer ' + TOKEN}).status_code, 400)
         with TestClient(create_app(self.inbox, TOKEN)) as disabled:
             self.assertEqual(disabled.post(PUBLIC_PATH).status_code, 404)
+
+    def test_default_public_pending_limit_is_100(self):
+        self.assertEqual(PUBLIC_PENDING_LIMIT, 100)
+        self.assertEqual(self.inbox.public_pending_limit(), 100)

@@ -23,7 +23,8 @@ from .records.submission import (DIGEST, Submissions, add_catalog_site_argument,
 ROOT = Path(__file__).resolve().parent.parent
 PATH = '/v1/submissions'
 PUBLIC_PATH = '/v1/public-submissions'
-PUBLIC_PENDING_LIMIT = 40
+PUBLIC_PENDING_LIMIT = 100
+PUBLIC_PENDING_LIMIT_ENV = 'NUMERICBRIDGE_PUBLIC_PENDING_LIMIT'
 MAX_BODY = 1280 * 1024
 MAX_RECEIPT = 4096
 RECEIPT = re.compile(r'submission-[a-f0-9]{64}')
@@ -186,7 +187,17 @@ class Inbox:
             os.unlink(temporary)
         return self.receipt(receipt_id, False)
 
+    def public_pending_limit(self):
+        configured = os.environ.get(PUBLIC_PENDING_LIMIT_ENV)
+        if configured is None or not configured.strip():
+            return PUBLIC_PENDING_LIMIT
+        value = int(configured)
+        if value < 1 or value > 10000:
+            raise ValueError(f'{PUBLIC_PENDING_LIMIT_ENV} must be an integer between 1 and 10000')
+        return value
+
     def check_public_capacity(self, public_url):
+        limit = self.public_pending_limit()
         ledger = self.directory.parent / 'review.sqlite3'
         closed = set()
         if ledger.is_file():
@@ -199,7 +210,7 @@ class Inbox:
         for path in self.directory.glob('submission-*.json'):
             if path.stem not in closed and json.loads(path.read_bytes()).get('destination') == public_url:
                 pending += 1
-                if pending >= PUBLIC_PENDING_LIMIT:
+                if pending >= limit:
                     raise PublicBusy('Public inbox capacity reached')
 
     def receive_public(self, raw, digest, public_url):
