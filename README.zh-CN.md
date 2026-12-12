@@ -27,10 +27,10 @@ NumericBridge 用于对比、诊断和修复推理、训练与强化学习（RL�
 
 ## 快速开始
 
-**无需克隆即可安装。** 从 [NumericBridge Workflow 发行页](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.2.0) 下载 `numericbridge-workflow-*.zip` 和对应的 `.zip.sha256` 校验文件到同一目录。不要下载 GitHub 自动生成的 “Source code” 压缩包。将 `version` 设为下载的版本：
+**无需克隆即可安装。** 从 [NumericBridge Workflow 发行页](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.0) 下载 `numericbridge-workflow-*.zip` 和对应的 `.zip.sha256` 校验文件到同一目录。不要下载 GitHub 自动生成的 “Source code” 压缩包。将 `version` 设为下载的版本：
 
 ```sh
-version=v0.2.0
+version=v0.3.0
 archive="numericbridge-workflow-$version.zip"
 workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"

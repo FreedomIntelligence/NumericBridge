@@ -27,10 +27,10 @@ The workflow reuses the confirmed setup and evidence across native preparation, 
 
 ## Getting started
 
-**Install without cloning.** Download the `numericbridge-workflow-*.zip` asset and its matching `.zip.sha256` file from [NumericBridge Workflow releases](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.2.0) into the same directory. Do not use GitHub's “Source code” archives. Set `version` to the version you downloaded:
+**Install without cloning.** Download the `numericbridge-workflow-*.zip` asset and its matching `.zip.sha256` file from [NumericBridge Workflow releases](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.0) into the same directory. Do not use GitHub's “Source code” archives. Set `version` to the version you downloaded:
 
 ```sh
-version=v0.2.0
+version=v0.3.0
 archive="numericbridge-workflow-$version.zip"
 workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"
