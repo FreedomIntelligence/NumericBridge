@@ -7,11 +7,11 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-009688.svg" alt="License: MIT"></a>
   <a href="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml"><img src="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 状态"></a>
-  <a href="https://freedomintelligence.github.io/NumericBridge/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E4%B8%BB%E9%A1%B5-%E7%A4%BE%E5%8C%BA-2563EB.svg" alt="项目主页：NumericBridge 社区"></a>
+  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E4%B8%BB%E9%A1%B5-%E7%A4%BE%E5%8C%BA-2563EB.svg" alt="项目主页：NumericBridge 社区"></a>
   <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github" alt="GitHub 星标数"></a>
 </p>
 
-<p align="center"><strong>面向推理、训练与强化学习的跨栈精度对齐框架与协作社区</strong></p>
+<p align="center"><strong>面向推理、训练、强化学习与扩散生成的跨栈精度对齐框架与协作社区</strong></p>
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
@@ -54,26 +54,28 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 
 [工作流](skills/numericbridge/references/workflow.md)按需加载各阶段的 Skill：[Framework Adapt](skills/framework-adapt/SKILL.md) 准备原生环境，[Precision Compare](skills/precision-compare/SKILL.md) 采集和对比，支持的路径运行失败或发现值得调查的数值差异时，进入 [Precision Repair](skills/precision-repair/SKILL.md)；诊断发现算子超出 FP64 误差范围时，进入 [Operator Optimize](skills/operator-optimize/SKILL.md)，给出每个方案的精度和速度。每一步沿用已确认的需求和证据。
 
-任务配方：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md)。
+任务配方与判定档位：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [扩散 / 视频生成（`nb-diffusion-v1`）](skills/precision-compare/references/acceptance.md)（内置纯 NumPy `compare_media.py` SSIM / PSNR / 时序一致性比对）。
+
+`v0.3.0` 提效与扩展工具：一站式案例初始化（`tools/bootstrap_case.py`）、运行前环境一致性门禁（`tools/check_env_parity.py`）、全链路 CPU 参考协议（`tools/cpu_reference.py`）、`算力 × 任务 × 框架` 标准采集配方与内置适配器（`tools/recipe_lookup.py` + `vllm`/`transformers`/`diffusion`）、日志摘要（`tools/summarize_log.py`），以及可选 `cannbot` 算子优化接口（`skills/operator-optimize/scripts/cannbot_handoff.py`）。
 
 [双端自动化](skills/precision-compare/references/automation.md)包括可执行计划、有界后台续跑、Ascend 910C 与 B200 的原生 vLLM 预检，以及经明确授权的最小推理证据交换。对已完成本地评测但卡在目录校验的旧案例，可[恢复正式预览](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint)，无需重评或提交。
 
 ## 典型案例
 
-实测案例见[社区案例库](https://numericbridge.com/#/cases)及[结果与证据](https://numericbridge.com/paper.html)。公开记录和证据由官网独立提供，不随工作流检出或发行包分发。
+实测案例见[社区案例库](https://numericbridge.com/#/cases)、[上游贡献追踪](https://numericbridge.com/#/upstream)及[结果与证据](https://numericbridge.com/paper.html)。公开记录和证据由官网独立提供，不随工作流检出或发行包分发。
 
 ## 评测与修复历史
 
-在[社区案例库](https://freedomintelligence.github.io/NumericBridge/index.html#/cases)中选择模型、硬件和框架版本。打开匹配的案例，可以查看观测到的差异、候选修复，以及每个已测试修复所用的验证负载。
+在[社区案例库](https://numericbridge.com/#/cases)中选择模型、硬件和框架版本。打开匹配的案例，可以查看观测到的差异、候选修复，以及每个已测试修复所用的验证负载。
 
-- [历史归档](https://freedomintelligence.github.io/NumericBridge/archive.html)可按配置查找既有评测和修复记录。
-- [结果与证据](https://freedomintelligence.github.io/NumericBridge/paper.html)可查阅报告中的图表、实测数值及其来源。
+- [历史归档](https://numericbridge.com/archive.html)可按配置查找既有评测和修复记录。
+- [结果与证据](https://numericbridge.com/paper.html)可查阅报告中的图表、实测数值及其来源。
 
 ## 参与贡献
 
 投稿工具会自动获取并校验官方目录，无需投稿人提供目录压缩包或校验码。通过[社区投稿 MCP](community/README.md#typed-contribution-input) 的 `prepare_contribution` 分享实测结果、已验证的问题或补丁候选。附上可复现的范围、结果和证据；原始验收和补丁局部回归分开记录。完整补丁和上游 PR 草稿仅交给维护者评审，由维护者决定发布哪些内容、是否向上游开 PR。[社区记录指南](skills/precision-compare/references/community-records.md) · [发布规则](docs/publication.md)
 
-[社区鸣谢](https://freedomintelligence.github.io/NumericBridge/#/acknowledgments)记录已收录案例的贡献。
+[社区鸣谢](https://numericbridge.com/#/acknowledgments)记录已收录案例的贡献。
 
 提交前，在仓库根目录运行仓库和社区记录检查。[开发指南](AGENTS.md)
 

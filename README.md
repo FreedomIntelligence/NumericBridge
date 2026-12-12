@@ -7,11 +7,11 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-009688.svg" alt="License: MIT"></a>
   <a href="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml"><img src="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://freedomintelligence.github.io/NumericBridge/"><img src="https://img.shields.io/badge/Homepage-Community-2563EB.svg" alt="Project homepage: NumericBridge community"></a>
+  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/Homepage-Community-2563EB.svg" alt="Project homepage: NumericBridge community"></a>
   <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github" alt="GitHub stars"></a>
 </p>
 
-<p align="center"><strong>A framework and collaborative community for cross-stack precision alignment in inference, training, and reinforcement learning</strong></p>
+<p align="center"><strong>A framework and collaborative community for cross-stack precision alignment in inference, training, reinforcement learning, and diffusion</strong></p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
@@ -54,26 +54,28 @@ For your workload, start with the [NumericBridge Skill](skills/numericbridge/SKI
 
 The [workflow](skills/numericbridge/references/workflow.md) loads only the method it needs: [Framework Adapt](skills/framework-adapt/SKILL.md) for native setup, [Precision Compare](skills/precision-compare/SKILL.md) for measurement, [Precision Repair](skills/precision-repair/SKILL.md) for supported-path failures or numerical findings that warrant diagnosis, and [Operator Optimize](skills/operator-optimize/SKILL.md) for operators that diagnosis finds outside their FP64 bound, reporting each variant's precision and speed. Each stage reuses the confirmed request and evidence.
 
-Task recipes: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md).
+Task recipes & profiles: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [Diffusion / Video (`nb-diffusion-v1`)](skills/precision-compare/references/acceptance.md) (with pure-NumPy `compare_media.py` SSIM/PSNR/temporal checks).
+
+Workflow accelerators (`v0.3.0`): one-shot case initialization (`tools/bootstrap_case.py`), pre-run environment parity gate (`tools/check_env_parity.py`), full-chain CPU reference protocol (`tools/cpu_reference.py`), `hardware × task × framework` standard capture recipes (`tools/recipe_lookup.py` + built-in `vllm`/`transformers`/`diffusion` adapters), log condensation (`tools/summarize_log.py`), and optional `cannbot` operator-optimization handoff (`skills/operator-optimize/scripts/cannbot_handoff.py`).
 
 [Two-side automation](skills/precision-compare/references/automation.md) covers validated plans, bounded remote resume, native vLLM preflight on Ascend 910C and B200, and explicitly granted minimal inference evidence exchange. For a completed legacy case held at catalog validation, [recover its official preview](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint) without reevaluating or submitting it.
 
 ## Typical cases
 
-Browse the [public case library](https://numericbridge.com/#/cases) and [measured reports](https://numericbridge.com/paper.html). Published records and evidence are served separately; the workflow checkout and release ZIP do not contain them.
+Browse the [public case library](https://numericbridge.com/#/cases), [upstream PR tracker](https://numericbridge.com/#/upstream), and [measured reports](https://numericbridge.com/paper.html). Published records and evidence are served separately; the workflow checkout and release ZIP do not contain them.
 
 ## Evaluation and repair history
 
-Use the [community case library](https://freedomintelligence.github.io/NumericBridge/index.html#/cases) to select your model, hardware and framework version. Open a matching case to see the observed difference, candidate fixes and the workload used to verify each tested fix.
+Use the [community case library](https://numericbridge.com/#/cases) to select your model, hardware and framework version. Open a matching case to see the observed difference, candidate fixes and the workload used to verify each tested fix.
 
-- [History archive](https://freedomintelligence.github.io/NumericBridge/archive.html) — look up earlier evaluations and repairs by configuration.
-- [Results and evidence](https://freedomintelligence.github.io/NumericBridge/paper.html) — find the figures, measured values and source records behind a report.
+- [History archive](https://numericbridge.com/archive.html) — look up earlier evaluations and repairs by configuration.
+- [Results and evidence](https://numericbridge.com/paper.html) — find the figures, measured values and source records behind a report.
 
 ## Contributing
 
 The contribution tool fetches and verifies the official catalog automatically. Contributors do not supply a catalog archive or checksum. Use `prepare_contribution` in the [community submission MCP](community/README.md#typed-contribution-input) to share tested results, verified issues or patch candidates. Include reproducible scope, outcomes and evidence. Keep original acceptance separate from a patch's focused regression. Only maintainers receive the full patch and upstream PR draft; they decide what to publish and whether to file upstream. [Community record guide](skills/precision-compare/references/community-records.md) · [Publication guidelines](docs/publication.md)
 
-[Community acknowledgments](https://freedomintelligence.github.io/NumericBridge/#/acknowledgments) recognizes contributors to published cases.
+[Community acknowledgments](https://numericbridge.com/#/acknowledgments) recognizes contributors to published cases.
 
 Before submitting, run the repository and record checks from the repository root. [Developer guide](AGENTS.md)
 

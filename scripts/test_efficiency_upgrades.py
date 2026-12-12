@@ -142,6 +142,33 @@ class EfficiencyUpgradesTests(unittest.TestCase):
             'diagnosis', 'repair', 'operator_optimization', 'delivery', 'community_contribution',
         ])
 
+    def test_precision_repair_router_is_lean_and_summarize_log_condenses_pytest(self):
+        from tools.summarize_log import summarize_log_text
+
+        skill = (ROOT / 'skills' / 'precision-repair' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertLess(len(skill), 6000, 'precision-repair SKILL.md router should stay lean (<6 KB)')
+        for heading in ('## Diagnose', '## Hand off to optimization', '## Patch and verify', '## Declare contribution decisions'):
+            self.assertIn(heading, skill)
+        for stage_doc in ('stage-localize.md', 'stage-patch-verify.md', 'stage-decisions.md'):
+            self.assertTrue((ROOT / 'skills' / 'precision-repair' / 'references' / stage_doc).is_file())
+
+        verbose_log = '\n'.join(
+            ['=== test session starts ===']
+            + [f'DEBUG step {i} tensor norm=1.000' for i in range(400)]
+            + [
+                'Traceback (most recent call last):',
+                'AssertionError: max abs diff 0.125 > 0.001',
+                'FAILED tests/test_rms.py::test_bf16 - AssertionError: max abs diff 0.125 > 0.001',
+                '========================= 1 failed, 12 passed in 3.21s =========================',
+            ]
+        )
+        digest = summarize_log_text(verbose_log, tail=5, max_errors=5)
+        self.assertEqual(digest['kind'], 'pytest')
+        self.assertEqual(digest['total_lines'], 405)
+        self.assertTrue(any('1 failed, 12 passed' in s for s in digest['test_summary']))
+        self.assertTrue(any('AssertionError' in e for e in digest['error_highlights']))
+        self.assertEqual(len(digest['tail_lines']), 5)
+
 
 if __name__ == '__main__':
     unittest.main()

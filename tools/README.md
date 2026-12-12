@@ -7,6 +7,11 @@ collection adapters and comparison-specific replay live in
 [precision-repair](../skills/precision-repair/SKILL.md). Import on demand:
 
 ```python
+from tools.bootstrap_case import bootstrap_case
+from tools.check_env_parity import check_parity
+from tools.cpu_reference import build_cpu_reference_plan
+from tools.recipe_lookup import lookup_recipe
+from tools.summarize_log import summarize_log_text
 from tools.record_run import record_run, summarize_run, classify_failure
 from tools.workflow import run_workflow, inspect_workflow, init_plan
 from tools.resource_catalog import find, register
@@ -47,7 +52,7 @@ expected SHA-256 digest:
 ```sh
 python -B /path/to/skills/precision-compare/scripts/community_search.py \
   --index /path/to/search-index.json --sha256 "$snapshot_sha256" \
-  --hardware H20Z --model Qwen3.5-9B-Base --library peft --task inference --limit 1
+  --hardware H200 --model Qwen3.5-9B-Base --library peft --task inference --limit 1
 ```
 
 From a checkout, use `python -B -m tools.community_search` with the same flags.
