@@ -1,7 +1,6 @@
 # Acceptance
 
-Use [acceptance.py](../scripts/acceptance.py) with `nb-default-v1`. Fix the
-profile before running and record it in the report. Users do not set thresholds.
+Judge every formal comparison with [acceptance.py](../scripts/acceptance.py) (`nb-default-v1` for LLM/SFT/RL, `nb-diffusion-v1` for diffusion/video). Freeze the profile before running; users never set custom thresholds.
 
 ```sh
 python scripts/acceptance.py --report scores.json --exact-report exact.json \
@@ -11,49 +10,24 @@ python scripts/acceptance.py --report scores.json --exact-report exact.json \
 
 | Verdict | Meaning | Route |
 |---|---|---|
-| `pass` | All checks within the optimize target | Deliver |
-| `gap` | Within acceptance, outside an optimize target | Deliver; report the optimize-target gap, or enter [precision optimization](../../operator-optimize/SKILL.md) once an operator is localized and `operator_optimize.enabled` |
-| `fail` | An acceptance or exact check failed | [Diagnose](../../precision-repair/SKILL.md#diagnose) |
-| `noise_limited` | Each failing check also fails on a same-side repeat | Fix nondeterminism or compare against repeat noise |
-| `incomplete` | A required report is unavailable or the observed sides are not the requested pair | Recover the capture |
+| `pass` | All checks within optimize target | Deliver |
+| `gap` | Within acceptance, outside optimize target | Deliver; report gap, or enter [operator optimization](../../operator-optimize/SKILL.md) if an operator is localized and `operator_optimize.enabled` |
+| `fail` | Any acceptance or exact check failed | [Diagnose](../../precision-repair/SKILL.md#diagnose) |
+| `noise_limited` | Every failing check also fails on a same-side repeat | Stabilize nondeterminism or judge against repeat noise |
+| `incomplete` | Required report missing or sides mismatch requested pair | Recover capture |
 
-A same-capture comparison is useful as a self-check, not as A/B evidence. Bind
-repeat noise to the corresponding comparison report with `--noise-for`; it applies
-only to the same check and logical objective or tensor. Use unchanged execution
-conditions for the repeat.
+- A same-capture comparison is a self-check only, never A/B evidence.
+- Bind same-side repeats to their matching comparison report via `--noise-for` under unchanged conditions.
 
 ## Repair completion evidence
 
-Save a `tested-identity.json` with the supported native capture, based on what
-actually ran:
-
-- `workload_sha256`: hash the original workload declaration, including the case's
-  model, input, starting-state and observation identities.
-- `base_sha256`: hash the pinned runtime/base identity for the comparison, before
-  any candidate changes.
-- `change_sha256`: hash the exact patch bytes, or the immutable change manifest
-  for a settings change, upgrade or combination. Use `null` for an unchanged run.
-
-Use stable serialized manifests or pinned files so the same workload and base
-have the same digests across attempts. Pass `--tested-identity tested-identity.json`
-when judging that capture. In a workflow plan, declare the capture's identity as
-an output and pass it by artifact reference from a declared dependency. Produce
-new evidence for a changed version. Do not attach a new identity to old metrics.
-
-For standard A/B evaluation or another acceptance completion goal, freeze
-`request.json`'s `original_contract` before formal
-capture. Use the workload and base digests above and `criterion_sha256` from
-`acceptance.py --criterion-only --dtype DTYPE --optimizer OPTIMIZER`. Use those
-same settings and `--exact-report` for the formal verdict. Do not copy settings
-or digests back from a successful candidate to change the original target.
-
-In the final candidate entry, record `base_sha256` and `patch_sha256` (or
-`change_sha256`). Cite the same acceptance JSON in `original.evidence` and
-`original_workload.evidence`. Keep the unchanged baseline report, or record an
-original execution failure as `baseline.native_failure` with `verdict: not_run`
-and links to the initial failure and its reproduction. Paths are relative to the
-case directory unless absolute. The validator checks identity and evidence links;
-it does not attest runners or rerun the workload.
+1. **Write `tested-identity.json` per native capture** (and pass `--tested-identity tested-identity.json` to `acceptance.py`):
+   - `workload_sha256`: hash of original workload declaration (model, inputs, initial state, observations).
+   - `base_sha256`: hash of pinned base runtime/code before candidate changes.
+   - `change_sha256`: hash of exact patch bytes or immutable change manifest (`null` for unchanged stock run).
+   - Never attach a new identity to old metrics; rerun on every change.
+2. **Freeze `original_contract` in `request.json` before formal capture** (required whenever `completion_goal` is set): record `workload_sha256`, `base_sha256`, and `criterion_sha256` from `acceptance.py --criterion-only --dtype DTYPE --optimizer OPTIMIZER`. Never backfill digests from a candidate to alter the original target.
+3. **Link evidence cleanly**: In the final candidate entry, record `base_sha256` + `patch_sha256`/`change_sha256`, cite the same acceptance JSON in `original.evidence` and `original_workload.evidence`, and preserve the unchanged baseline report (or `baseline.native_failure` with `verdict: not_run` and failure/repro links).
 
 ## Default limits (BF16, same checkpoint)
 
@@ -73,9 +47,7 @@ it does not attest runners or rerun the workload.
 
 ## Diffusion & video generation limits (`nb-diffusion-v1`, BF16, same checkpoint & noise)
 
-Use `--profile nb-diffusion-v1` (see [diffusion recipe](diffusion.md)) for DiT /
-diffusion / flow-matching image and video models. FP32 paths automatically use
-tighter `DIFFUSION_FP32_LIMITS`.
+Use `--profile nb-diffusion-v1` ([diffusion.md](diffusion.md)) for DiT / diffusion / flow-matching models; FP32 paths automatically apply tighter `DIFFUSION_FP32_LIMITS`.
 
 | Check | Stage / Source | Accept | Optimize |
 |---|---|---|---|
@@ -88,47 +60,30 @@ tighter `DIFFUSION_FP32_LIMITS`.
 | Frame PSNR mean (dB) | `scalar-metrics` | ≥ 30 | ≥ 38 |
 | Video temporal diff cosine | `scalar-metrics` | ≥ 0.95 | ≥ 0.99 |
 
-Pass `--dtype` as the lower-precision compute dtype of the two sides. FP32 paths
-use the tighter `FP32_LIMITS` in the tool; FP16 uses BF16 limits. Give
-`compare_arrays`/`compare_trees` reports as `--array-report STAGE PATH`.
-The profile does not cover quantized paths (FP8, INT8, weight-only). Report
-measured metrics and coverage without claiming a formal pass. Norm ratios catch
-scaling and denominator errors that leave cosine near 1. Adam-family updates
-amplify sign flips of near-zero gradients, so pair their loose update cosine
-with each side's optimizer recomputation from its own gradient and state.
+- Pass `--dtype` as the lower-precision compute dtype (`fp32` selects `FP32_LIMITS`; `fp16` uses BF16 limits). Pass `compare_arrays`/`compare_trees` reports via `--array-report STAGE PATH`.
+- Quantized paths (FP8, INT8, weight-only) are outside these profiles: report measured metrics and coverage without claiming a formal pass.
+- Norm ratios catch scaling/denominator bugs missed by cosine; pair Adam-family update cosine with per-side optimizer recomputation.
 
 ## Exact checks
 
-Check task-required exact values: tokens, positions, masks, rule-based rewards,
-valid counts, inventory, gradient presence and optimizer events as applicable.
-Build the report from the same captures and pass it with `--exact-report`:
+Pass task-required exact invariants (tokens, positions, masks, rule rewards, valid counts, inventory, gradient presence, optimizer events) via `--exact-report`:
 
 ```json
 {"kind":"exact-checks","checks":{"token-ids":true,"loss-mask":false},"missing":[]}
 ```
 
-List required observations not captured in `missing`; do not mark them `false`.
-An observed exact mismatch fails even with noise or missing data. Otherwise
-missing coverage is `incomplete`. The report does not replace numerical metrics.
-
-Limits judge agreement between the two sides. A semantic defect can stay within
-them (for example a disabled attention window measured 0.007 logprob MAE), so
-keep reference and invariant checks where the task defines them.
+- Put uncaptured checks in `missing` (never mark them `false`). Any `false` check fails immediately regardless of noise or missing items; otherwise missing coverage yields `incomplete`.
+- Keep semantic invariants alongside numerical limits (a broken attention window can still score 0.007 logprob MAE).
 
 ## Agreement and accuracy
 
-`nb-default-v1` judges agreement between A and B. It does not say which side is
-more accurate: a patch that moves one side closer to FP64 can widen the A/B gap
-when the two sides' errors previously cancelled. Report accuracy separately, per
-localized operator: the RMSE and maximum error of A and of B against an FP64
-recomputation from the same captured operands, before and after any patch.
+Acceptance profiles judge **A vs. B agreement**, not ground-truth accuracy (moving one side closer to FP64 can widen the A/B gap if prior errors cancelled). Report per-operator accuracy separately via `operator_verdict.py` (RMSE and max error of A and B vs. FP64 on identical captured operands, before and after patching):
 
-| A vs FP64 | B vs FP64 | Reading |
+| A vs. FP64 | B vs. FP64 | Reading |
 |---|---|---|
 | near | far | B deviates at this operator |
 | far | near | A deviates at this operator |
-| far | far | Shared or dtype-inherent policy; neither side is defective here |
-| near | near | Not the source; trace the differing input upstream |
+| far | far | Shared / dtype-inherent policy (not a one-side defect) |
+| near | near | Not the source; trace differing inputs upstream |
 
-"Near" is the error expected for the dtype and reduction length; state the
-bound used. Operator verdicts do not attribute the end-to-end difference.
+("Near" = expected error for the dtype and reduction length; always state the bound used.)

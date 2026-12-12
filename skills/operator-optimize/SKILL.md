@@ -1,100 +1,54 @@
 ---
 name: operator-optimize
-description: Bring a localized operator closer to its FP64 reference by configuration, backend choice or a new kernel (Triton, CUDA, Ascend C), and report every variant's precision and speed so users can choose their tradeoff.
+description: Bring a localized operator closer to its FP64 reference via configuration, backend selection, or custom kernels (Triton, CUDA, Ascend C, optional cannbot), reporting precision and paired speed for every kept variant.
 ---
 
 # Operator optimization
 
-Run tools from this skill directory. Each tool's `--help` gives its interface.
+Run tools from this skill directory (`--help` shows CLI options). Read [handoff.md](references/handoff.md) for input schema and [backends.md](references/backends.md) for case-private kernel loading.
 
-| Step | Tool | Output |
+| Purpose | Tool | Output |
 |---|---|---|
-| Measure variants against FP64 and each other | [kernel_check](scripts/kernel_check.py) | Per-variant error vs FP64 and the dtype floor, reproducibility, timing |
-| Optional Ascend kernel delegation (like `msprobe`) | [cannbot_handoff](scripts/cannbot_handoff.py) | Bounded `cannbot-request.json` and ingested `kernel_check.py` spec |
-
-Read the [handoff format](references/handoff.md) for the input and the
-[backend guide](references/backends.md) for loading a kernel without changing
-shared environments.
+| Score variants vs. FP64 and dtype floor + paired timing | [kernel_check.py](scripts/kernel_check.py) | Error vs. FP64, reproducibility, paired latency |
+| Optional Ascend kernel delegation (like `msprobe`) | [cannbot_handoff.py](scripts/cannbot_handoff.py) | Bounded `cannbot-request.json` and ingested `kernel_check.py` spec |
 
 ## Entry
 
-Enter from diagnosis with a handoff for one localized operator, judged by
-precision-repair's `operator_verdict.py` on the captured operands:
+Enter only after diagnosis localizes one operator and runs `precision-repair`'s `operator_verdict.py` on captured operands (an original-workload `gap` alone does not trigger entry):
 
-| Local FP64 reading | Optimization |
+| Local FP64 reading | Action |
 |---|---|
-| `a_deviates`, `b_deviates` or `shared_policy` (fails the bound) | Required, whatever `operator_optimize.enabled` says |
-| `not_the_source` (within the bound) and `operator_optimize.enabled` | Optional: bring both sides closer to FP64 |
-| `not_the_source` and not enabled | Skip this operator. Continue diagnosing any unexplained original failure. |
-
-An original-workload `gap` does not change these entry rules. Start only after
-diagnosis localizes an operator and only within the confirmed resource grant.
+| `a_deviates`, `b_deviates`, or `shared_policy` (outside bound) | **Required** (regardless of `operator_optimize.enabled`) |
+| `not_the_source` (within bound) + `operator_optimize.enabled` | **Optional**: move closer to FP64 |
+| `not_the_source` + disabled | **Skip**: continue diagnosing any unexplained failure |
 
 ## Optimize
 
-1. **Reproduce.** Rerun `operator_verdict.py` on the handoff operands and confirm
-   the reading. Time the original operator on the target host as the baseline.
-2. **Try cheap variants first.** Backend or kernel selection, a configuration
-   switch, an upstream version that already fixed it, then the framework-level
-   slow fix from the handoff (composed operators at higher precision). Measure
-   each as a variant.
-3. **Write a kernel** when no cheap variant is within the bound, or when one is
-   but costs speed. GPU: Triton first, CUDA when Triton cannot express it. NPU:
-   when `cannbot` is available in the environment (CLI, MCP, or skill), you may
-   optionally delegate Ascend C / `triton-ascend` kernel generation through
-   [`cannbot_handoff.py`](scripts/cannbot_handoff.py) (see
-   [backend guide](references/backends.md#optional-cannbot-interface-ascend-npu));
-   otherwise write `triton-ascend`, Ascend C, or a `torch_npu` custom operator
-   directly. Follow the model's reference semantics (reduction dtype, rounding
-   point, epsilon placement, weight offset); higher precision than the reference
-   is a separate variant, not a replacement.
-4. **Measure in stages.** Screen each tried variant on captured operands. For
-   kept variants and the baseline, measure captured, random and edge cases on
-   the target path. Use actual repeat runs (at least two per case) and paired
-   timings with the same inputs, warmup and sample count on one host and session.
-   Omit `bound` to use the same computed bound as diagnosis unless an override
-   is justified. Never substitute offline proxies or duplicate one output.
-5. **Iterate** within `operator_optimize.max_attempts` and the accelerator-hour
-   budget. Keep each attempt's source, spec and report.
-6. **Verify end to end.** Load each kept variant into the original native case
-   and rerun the original workload: record the acceptance metrics, the distance
-   to the FP64 or FP32 reference where one exists, throughput (tokens/s or step
-   time), TTFT/TPOT for serving, peak memory, and no regression on other paths.
+1. **Reproduce baseline**: Rerun `operator_verdict.py` on handoff operands; benchmark the original operator on the target host.
+2. **Try cheapest variants first**: Config switch → backend/kernel selection → upstream fix version → framework slow fix (higher-precision composed ops). Measure each as a variant.
+3. **Write or delegate a custom kernel** only when no cheap variant meets the bound or speed target:
+   - **GPU**: Triton first; CUDA only if Triton cannot express it.
+   - **Ascend NPU**: When `cannbot` is available (CLI/MCP/skill), optionally delegate via [cannbot_handoff.py](scripts/cannbot_handoff.py) ([guide](references/backends.md#optional-cannbot-interface-ascend-npu)); otherwise write `triton-ascend`, Ascend C, or `torch_npu` custom op.
+   - Match the model's reference semantics (reduction dtype, rounding point, epsilon placement, weight offset); higher-than-reference precision is a separate variant.
+4. **Measure rigorously**: Screen on captured operands; benchmark kept variants + baseline on captured, random, and edge shapes with ≥2 real repeats and paired timings on the same host/session (no offline proxies or duplicated outputs). Omit `bound` to inherit diagnosis's computed bound unless justified.
+5. **Iterate within budget**: Stay within `operator_optimize.max_attempts` and granted accelerator hours; keep every attempt's source, spec, and report.
+6. **Verify end to end**: Load each kept variant into the original native workload and report acceptance metrics, FP64/FP32 distance (if available), throughput/step time, TTFT/TPOT (serving), peak memory, and non-regression.
 
-```xml
-<rules>
-  The target is the FP64 reference, never the other side's output: a kernel
-  tuned to match the other stack copies its rounding.
-  A required optimization succeeds when a variant is within the bound and not
-  worse than the slow fix on every checked shape; its end-to-end effect is
-  measured and reported, and acceptance need not pass. An optional optimization
-  succeeds when a variant moves its side closer to FP64 end to end.
-  Keep the baseline and in-bound variants; being slower alone does not reject
-  a precision improvement. If none meets the bound, report the best measured
-  attempt and the remaining distance. Record screened-out attempts and reasons.
-  Install kernels and toolchains only in case-private environments; load them as
-  operator overrides. Do not change shared images, drivers or system packages.
-  A missing toolchain that cannot be installed case-private is an access blocker.
-  Optimization continues across rounds. A round ends when attempts or budget run
-  out or the variants stop improving; deliver the best variant with its
-  remaining distance to the bound and the next idea to try.
-</rules>
-```
+### Hard rules
+
+- **Target FP64, never the peer platform**: Matching the peer stack only copies its rounding errors.
+- **Success criteria**: Required optimization passes when a variant is within bound and no worse than the slow fix on all checked shapes (end-to-end effect is measured and reported; acceptance need not pass). Optional optimization succeeds when it moves its side closer to FP64 end to end.
+- **Keep precision wins**: Do not discard an in-bound variant solely for being slower; record screened-out attempts and reasons. If none meets the bound, report the best variant, remaining distance, and next idea.
+- **Strict isolation**: Install toolchains/kernels only in case-private environments and load as operator overrides—never edit shared images, drivers, or system packages (missing case-private toolchain = access blocker).
 
 ## Deliver a round
 
-Package with the [round validator](../precision-compare/scripts/operator_optimization.py).
-For sharing and draft requirements, use the
-[community guide](../precision-compare/references/community-records.md#operator-variants).
+Package with [operator_optimization.py](../precision-compare/scripts/operator_optimization.py). For sharing rules, see [community-records.md](../precision-compare/references/community-records.md#operator-variants).
 
-```xml
-<round>
-  <output>Under result/optimize/operator, save handoff, source, spec, report, timing and native results. Record attempts in diagnosis.json.</output>
-  <state>In open.json record issue, round_status, entry, remaining_distance (relative_rmse, bound, excess), variants_not_yet_tried and next_step.</state>
-  <reuse>If the slow fix was measured, link slow_fix.report and the reproduce.kernel_check command from the handoff.</reuse>
-  <open when="coverage, timing or end-to-end results are missing">Use handoff_open. Keep measurements and name the next missing check.</open>
-  <delivered when="required measurements are present">Use round_delivered. Include the baseline and kept changes. In each change's end_to_end record include status=measured, verdict, evidence and numeric metrics. Keep measured failures distinct from missing checks.</delivered>
-  <draft>Draft only a kept change with verified source that improves toward the reference and applies to the target. Mark unverified draft checks pending.</draft>
-  <rule>Deliver the current evidence without waiting for later rounds. Original acceptance is separate; precision tiers and recommendations belong to the server.</rule>
-</round>
-```
+| Field / status | Requirement |
+|---|---|
+| `result/optimize/operator/` | Save handoff, source, spec, report, timing, and native results; log attempts in `diagnosis.json`. |
+| `open.json` | Record `issue`, `round_status`, `entry`, `remaining_distance` (`relative_rmse`, `bound`, `excess`), `variants_not_yet_tried`, `next_step`. Link `slow_fix.report` and `reproduce.kernel_check` if measured. |
+| `handoff_open` | Use when coverage, timing, or end-to-end results are missing; keep measurements and name the next missing check. |
+| `round_delivered` | Use when required measurements exist; include baseline + kept changes with `end_to_end` (`status=measured`, `verdict`, `evidence`, numeric metrics). Never conflate measured failures with missing checks. |
+| Drafts & delivery | Draft only verified source that improves toward reference and applies cleanly (mark unverified checks pending). Deliver current evidence immediately; original acceptance stays separate and server owns precision tiers/recommendations. |

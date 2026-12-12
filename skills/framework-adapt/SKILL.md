@@ -1,52 +1,25 @@
 ---
 name: framework-adapt
-description: Establish native execution for the requested model, framework and hardware.
+description: Establish reproducible native execution for the requested model, framework, and hardware (inference, SFT, RL, or diffusion) without modifying shared environments.
 ---
 
 # Framework adaptation
 
 ## Execute
 
-Reuse matching environments and launch commands. Check missing pinned artifacts
-on the hosts that need them. For public Hugging Face weights, [try an allowed
-mirror or ModelScope on connectivity failure](references/public-model-download.md),
-with the same artifacts verified against the official revision. If integration is
-missing, use the pinned revision's
-support notes and nearest native example. Adapt within the case, preserve native
-state transitions and record any checkpoint or layout conversion. Use
-[preflight_env.py](../precision-compare/scripts/preflight_env.py) only for suspected
-dependency or launch issues, with the launch interpreter.
+1. **Reuse before installing**: Reuse matching verified environments, caches, and launch commands inside a case-private workspace. Never modify shared images, drivers, or system packages.
+2. **Verify pinned artifacts**: Check required weights/files on every host that needs them. On Hugging Face connectivity failure (when download is authorized), use the [mirror / ModelScope fallback](references/public-model-download.md) and verify all files against the official pinned revision.
+3. **Adapt cleanly**: If native support is missing, start from the pinned revision's support notes and nearest native example. Preserve native operators, dtype identity, and state transitions; log any checkpoint/layout conversion.
+4. **Diagnose launch hazards on demand**: Run [preflight_env.py](../precision-compare/scripts/preflight_env.py) with the launch interpreter when dependency or launcher issues are suspected.
+5. **Check parity before capture**: For A/B runs, run `tools/check_env_parity.py` across both sides' environment receipts. For single-accelerator vs. CPU, run `tools/cpu_reference.py plan` first and never port serving engines (`vLLM`, `SGLang`, `TRT-LLM`, `MindIE-LLM`) to CPU.
 
 ## Native preflight
 
-Before launching a compiler or vLLM, verify the case work mount and an
-[authorized node-local scratch root](../precision-compare/references/automation.md#native-vllm-worker)
-independently. Prefer scheduler-provided local scratch; use a fresh `0700`
-child for compiler temp/cache and IPC, not for models, logs or evidence. Check
-free bytes, inodes and known quota limits. `ENOTEMPTY` during shared-directory
-cleanup is not proof of a full disk; reconcile the former run, then retry only
-the affected side on verified local scratch if the grant permits.
-
-Reuse valid evidence if the device binding still matches. Otherwise check the
-first formal batch: keep valid samples; stop on the wrong path or missing data.
-For costly or risky launches, run the smallest valid preflight instead. Keep the
-checkpoint, dtype, device, backend and topology needed by the target path. Use the
-[inference](../precision-compare/references/inference.md),
-[SFT](../precision-compare/references/sft.md) or
-[RL](../precision-compare/references/rl.md#native-preflight) recipe as needed.
-
-Set `ready: true` only if the native run succeeds on the target path and produces
-the required keys, shapes and sample mapping. No CPU fallback. Debug hooks are
-optional; measure repeat noise during formal capture.
-
-[Recover interrupted jobs](../precision-compare/references/comparison.md#recover-an-interrupted-stage)
-before retrying. Failure labels are clues: fix setup issues in scope, report
-unsupported paths, and send reproducible failures on supported paths to diagnosis.
+- **Scratch & mounts (required before compilers / vLLM)**: Independently verify the case work mount and an [authorized node-local scratch root](../precision-compare/references/automation.md#native-vllm-worker). Use a fresh `0700` child on local scratch for compiler temp/cache and IPC—never for models, logs, or evidence. Check free bytes, inodes, and quotas. (`ENOTEMPTY` during shared-dir cleanup does not prove a full disk; reconcile the prior run before retrying.)
+- **Smallest valid check**: Reuse valid evidence if the device binding still matches; otherwise validate the first formal batch (or smallest valid preflight for costly launches) keeping target checkpoint, dtype, device, backend, and topology. Load only the needed task recipe: [inference](../precision-compare/references/inference.md), [SFT](../precision-compare/references/sft.md), [RL](../precision-compare/references/rl.md#native-preflight), or [diffusion](../precision-compare/references/diffusion.md).
+- **Readiness gate**: Set `ready: true` **only** when the target native path succeeds and produces required keys, shapes, and sample mapping (no silent CPU fallback). Keep debug hooks optional; measure repeat noise during formal capture.
+- **Recovery & routing**: [Recover interrupted jobs](../precision-compare/references/comparison.md#recover-an-interrupted-stage) before retrying. Fix in-scope setup issues directly, report unsupported paths, and route reproducible supported-path failures to diagnosis.
 
 ## Return
 
-Hand off the launch command, execution profile, inputs/state, readiness and gaps.
-Use the [runtime probe](../precision-compare/scripts/runtime_probe.py) in the worker
-to record the device, loaded framework/backend, driver, toolkit, collective
-library and image digest or install source. Distinguish unknown from not applicable;
-use the actual source commit when the release version is ambiguous.
+Hand off: launch command, execution profile, inputs/state, readiness receipt, and gaps. Run [runtime_probe.py](../precision-compare/scripts/runtime_probe.py) inside the worker to record device, loaded framework/backend, driver, toolkit, collective library, and image digest or source commit (use exact source commit when release version is ambiguous; distinguish `unknown` from `not_applicable`).

@@ -8,12 +8,12 @@ Read only the stage playbook needed for your current stage to minimize context a
 - **Diagnosis, Repair, Operator Optimization**: [stage-diagnose-repair.md](stage-diagnose-repair.md)
 - **Delivery, Community Contribution**: [stage-deliver-contribute.md](stage-deliver-contribute.md)
 
-Core tools: `tools/bootstrap_case.py`, `tools/recipe_lookup.py`, `tools/cpu_reference.py`, `tools/check_env_parity.py`, [workflow plan](../../precision-compare/references/comparison.md#shared-tasks), [durable execution](../../precision-compare/references/automation.md), [checkpoint](../../precision-compare/scripts/case_state.py), [upstream status](../../precision-compare/scripts/upstream_status.py).
+Core tools: `tools/bootstrap_case.py`, `tools/recipe_lookup.py`, `tools/cpu_reference.py`, `tools/check_env_parity.py`, `tools/summarize_log.py`, [workflow plan](../../precision-compare/references/comparison.md#shared-tasks), [durable execution](../../precision-compare/references/automation.md), [checkpoint](../../precision-compare/scripts/case_state.py), [upstream status](../../precision-compare/scripts/upstream_status.py).
 
 ```xml
 <workflow_rules>
   <plan>Bootstrap with bootstrap_case.py or workflow.py init. Run independent A/B sides concurrently (--jobs 2) and reuse verified stages.</plan>
-  <tokens>Pass --output FILE to CLI tools so full JSON stays on disk and stdout stays a 1-line summary. Load only the current stage playbook; compact context when switching major phases.</tokens>
+  <tokens>Pass --output FILE to CLI tools (1-line stdout summary) and pipe verbose test/training logs through tools/summarize_log.py --save-raw LOG. Load only the current stage playbook; compact context when switching major phases.</tokens>
   <scope>Keep standard A/B cases open until the supported original workload produces pass or gap under the fixed criterion. Reuse authorized resources across stages; track every job to terminal status.</scope>
   <checkpoint file="case-state.json">Save on stage change, job launch/exit, new evidence, and before reply. Validate with case_state.py check --state case-state.json --request request.json. Never weaken the confirmed goal.</checkpoint>
   <resume>Validate checkpoint first, reconcile jobs, reuse evidence, and load only the current stage playbook. Ask the user only for a missing decision or grant; stop when validated done.</resume>

@@ -1,20 +1,25 @@
 ---
 name: numericbridge
-description: Run the NumericBridge precision workflow for an inference, SFT or RL stack, from confirming the target and optionally searching the community to comparison, acceptance, diagnosis, repair, verification and delivery.
+description: Run the NumericBridge precision workflow for inference, SFT, RL, or diffusion/video stacks—from confirming scope and optional community lookup to environment setup, comparison, acceptance, diagnosis, repair, verification, and delivery.
 ---
 
 # NumericBridge
 
-- Users can describe the goal in plain language or use the [request template](references/prompt-template.md). For a new request, follow [request confirmation](references/request.md).
-- For an existing case, read and validate its checkpoint first, then use the
-  [resume protocol](references/workflow.md#stages-and-handoffs) to choose the next
-  action. Consult the plan or diagnosis only when the recorded stage needs it.
-- For a new case, follow the [workflow](references/workflow.md) at request confirmation.
+## Quick route
 
-Read only the current method. A reply ends a turn, not a case.
+| Situation | First action | Reference |
+|---|---|---|
+| **New case** | Confirm missing scope/grants, then run `tools/bootstrap_case.py` (1-shot init) | [request.md](references/request.md) · [workflow.md](references/workflow.md) |
+| **Resume existing case** | Read and validate `case-state.json`, reconcile live jobs, load only the active stage | [workflow.md](references/workflow.md#stages-and-handoffs) |
+| **User needs a prompt template** | Share the bilingual template | [prompt-template.md](references/prompt-template.md) |
 
-Upstream contribution means preparing a local PR/MR draft and sending it to
-[NumericBridge community intake](references/workflow.md#community-contribution).
-Do not open or update upstream PRs/MRs, create public forks, or push branches to
-publish drafts from this workflow. NumericBridge maintainers handle upstream
-filing after community review.
+## Execution rules
+
+- **Load minimally**: Read only the current stage playbook (`stage-setup-compare.md`, `stage-diagnose-repair.md`, or `stage-deliver-contribute.md`).
+- **Keep stdout compact**: Pass `--output FILE` to CLI tools so full JSON stays on disk, and pipe verbose test/training logs through `tools/summarize_log.py --save-raw <path>.log`.
+- **Keep cases moving**: A reply ends a turn, not a case; save `case-state.json` before replying.
+
+## Hard boundary — upstream contributions
+
+- "Upstream contribution" means preparing a local PR/MR draft and sending it **only** to [NumericBridge community intake](references/workflow.md#community-contribution).
+- **Never** open or update upstream PRs/MRs, create public forks, or push branches to publish drafts from this workflow. NumericBridge maintainers handle all upstream filing after review.
