@@ -27,10 +27,10 @@ The workflow reuses the confirmed setup and evidence across native preparation, 
 
 ## Getting started
 
-**Install without cloning.** Download the `numericbridge-workflow-*.zip` asset and its matching `.zip.sha256` file from [NumericBridge Workflow releases](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.0) into the same directory. Do not use GitHub's “Source code” archives. Set `version` to the version you downloaded:
+**Install without cloning.** Download the `numericbridge-workflow-*.zip` asset and its matching `.zip.sha256` file from [NumericBridge Workflow releases](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.1) into the same directory. Do not use GitHub's “Source code” archives. Set `version` to the version you downloaded:
 
 ```sh
-version=v0.3.0
+version=v0.3.1
 archive="numericbridge-workflow-$version.zip"
 workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"
@@ -60,7 +60,10 @@ The [workflow](skills/numericbridge/references/workflow.md) loads only the metho
 
 Task recipes & profiles: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [Diffusion / Video](skills/precision-compare/references/diffusion.md) ([`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md), pure-NumPy `compare_media.py` SSIM/PSNR/temporal checks).
 
-Workflow accelerators (`v0.3.0`): one-shot case initialization (`tools/bootstrap_case.py`), pre-run environment parity gate (`tools/check_env_parity.py`), full-chain CPU reference protocol (`tools/cpu_reference.py`), `hardware × task × framework` standard capture recipes (`tools/recipe_lookup.py` + built-in adapters in `skills/precision-compare/scripts/adapters/`), and optional `cannbot` operator-optimization handoff (`skills/operator-optimize/scripts/cannbot_handoff.py`). Latest `main` additionally includes log condensation (`tools/summarize_log.py`) and lean stage playbooks (`skills/precision-repair/references/stage-*.md`).
+Workflow accelerators (`v0.3.1`):
+- **Setup & parity**: One-shot case init (`tools/bootstrap_case.py`), pre-run environment parity gate (`tools/check_env_parity.py`), and full-chain CPU reference protocol (`tools/cpu_reference.py`).
+- **Capture & optimization**: `hardware × task × framework` recipes (`tools/recipe_lookup.py` + `skills/precision-compare/scripts/adapters/`), native diffusion tensor stages (`compare_tensors.py` / `triage.py`), and optional Ascend `cannbot` handoff (`skills/operator-optimize/scripts/cannbot_handoff.py`).
+- **Lean agent context**: Progressive-disclosure stage playbooks (`stage-*.md`), lightweight semantic XML guardrails, and log condensation (`tools/summarize_log.py`).
 
 [Two-side automation](skills/precision-compare/references/automation.md) covers validated plans, bounded remote resume, native vLLM preflight on Ascend 910C and B200, and explicitly granted minimal inference evidence exchange. For a completed legacy case held at catalog validation, [recover its official preview](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint) without reevaluating or submitting it.
 

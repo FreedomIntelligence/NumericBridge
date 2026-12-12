@@ -1,0 +1,44 @@
+name: Build workflow release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workflow-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Require an existing workflow version tag
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/workflow-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Run this workflow on an existing workflow-vMAJOR.MINOR.PATCH tag.' >&2
+            exit 1
+          fi
+          echo "WORKFLOW_VERSION=${GITHUB_REF_NAME#workflow-}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install torch==2.9.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -B -m scripts validate
+      - name: Build and smoke-test the downloadable workflow ZIP
+        run: |
+          python -B -m scripts.workflow_release --version "$WORKFLOW_VERSION" --output "$RUNNER_TEMP/workflow-dist"
+          cd "$RUNNER_TEMP/workflow-dist"
+          sha256sum -c "numericbridge-workflow-$WORKFLOW_VERSION.zip.sha256"
+      - name: Create a draft GitHub Release with verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="$RUNNER_TEMP/workflow-dist/numericbridge-workflow-$WORKFLOW_VERSION.zip"
+          gh release create "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --verify-tag --draft \
+            --title "NumericBridge Workflow $WORKFLOW_VERSION" \
+            --notes "Download numericbridge-workflow-$WORKFLOW_VERSION.zip and its .zip.sha256 file into the same directory, verify with shasum -a 256 -c (or sha256sum -c), and extract. Do not use GitHub's generated source archive."

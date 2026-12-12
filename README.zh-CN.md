@@ -27,10 +27,10 @@ NumericBridge 用于对比、诊断和修复推理、训练、强化学习（RL�
 
 ## 快速开始
 
-**无需克隆即可安装。** 从 [NumericBridge Workflow 发行页](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.0) 下载 `numericbridge-workflow-*.zip` 和对应的 `.zip.sha256` 校验文件到同一目录。不要下载 GitHub 自动生成的 “Source code” 压缩包。将 `version` 设为下载的版本：
+**无需克隆即可安装。** 从 [NumericBridge Workflow 发行页](https://github.com/FreedomIntelligence/NumericBridge/releases/tag/workflow-v0.3.1) 下载 `numericbridge-workflow-*.zip` 和对应的 `.zip.sha256` 校验文件到同一目录。不要下载 GitHub 自动生成的 “Source code” 压缩包。将 `version` 设为下载的版本：
 
 ```sh
-version=v0.3.0
+version=v0.3.1
 archive="numericbridge-workflow-$version.zip"
 workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"
@@ -60,7 +60,10 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 
 任务配方与判定档位：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [扩散 / 视频生成](skills/precision-compare/references/diffusion.md)（[`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md)，内置纯 NumPy `compare_media.py` SSIM / PSNR / 时序一致性比对）。
 
-`v0.3.0` 提效与扩展工具：一站式案例初始化（`tools/bootstrap_case.py`）、运行前环境一致性门禁（`tools/check_env_parity.py`）、全链路 CPU 参考协议（`tools/cpu_reference.py`）、`算力 × 任务 × 框架` 标准采集配方与内置适配器（`tools/recipe_lookup.py` + `skills/precision-compare/scripts/adapters/`），以及可选 `cannbot` 算子优化接口（`skills/operator-optimize/scripts/cannbot_handoff.py`）。最新 `main` 分支还包含日志摘要工具（`tools/summarize_log.py`）与分层阶段手册（`skills/precision-repair/references/stage-*.md`）。
+`v0.3.1` 提效与扩展工具：
+- **建案与对齐**：一站式案例初始化（`tools/bootstrap_case.py`）、运行前环境一致性门禁（`tools/check_env_parity.py`）与全链路 CPU 参考协议（`tools/cpu_reference.py`）。
+- **采集与优化**：`算力 × 任务 × 框架` 标准采集配方与内置适配器（`tools/recipe_lookup.py` + `skills/precision-compare/scripts/adapters/`）、原生扩散张量对比与分诊（`compare_tensors.py` / `triage.py`）以及可选 `cannbot` 算子优化接口（`skills/operator-optimize/scripts/cannbot_handoff.py`）。
+- **低 Token 上下文**：分层阶段手册（`stage-*.md`）、轻量语义 XML 红线边界与日志摘要（`tools/summarize_log.py`）。
 
 [双端自动化](skills/precision-compare/references/automation.md)包括可执行计划、有界后台续跑、Ascend 910C 与 B200 的原生 vLLM 预检，以及经明确授权的最小推理证据交换。对已完成本地评测但卡在目录校验的旧案例，可[恢复正式预览](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint)，无需重评或提交。
 

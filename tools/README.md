@@ -20,7 +20,8 @@ from tools.evidence_bundle import fetch, pack, verify
 from tools.community_search import load_index, search
 ```
 
-Contracts live in module docstrings; most modules use only the standard library (`tools/minimal_exchange.py` requires NumPy for distribution-source operations; `tools/preflight_env.py` optionally uses `packaging.requirements` with a stdlib fallback). From a checkout root (or from an installed `precision-compare/scripts/` directory), run `python -B -m tools.<module> --help` (for example `tools.workflow`, `tools.bootstrap_case`, `tools.summarize_log`). Core shared modules also have compatibility wrappers under `skills/precision-compare/scripts/`, while `v0.3.0+` helpers (`bootstrap_case`, `check_env_parity`, `cpu_reference`, `recipe_lookup`, `summarize_log`, `workflow_controller`, `native_vllm`, `remote_stage`, `minimal_exchange`, `strict_pr`) are invoked via `-m tools.<module>`; RSI imports `tools` directly.
+- **Dependencies**: Contracts live in module docstrings; most modules use only the standard library (`tools/minimal_exchange.py` requires NumPy for distribution-source operations; `tools/preflight_env.py` optionally uses `packaging.requirements` with a stdlib fallback).
+- **Invocation**: From a checkout root (or an installed `precision-compare/scripts/` directory), run `python -B -m tools.<module> --help` (e.g. `tools.workflow`, `tools.bootstrap_case`, `tools.summarize_log`). Core shared modules keep compatibility wrappers under `skills/precision-compare/scripts/`, while `v0.3.0+` helpers (`bootstrap_case`, `check_env_parity`, `cpu_reference`, `recipe_lookup`, `summarize_log`, `workflow_controller`, `native_vllm`, `remote_stage`, `minimal_exchange`, `strict_pr`) are invoked via `-m tools.<module>`; RSI imports `tools` directly.
 
 ## Portable skills
 
@@ -65,7 +66,7 @@ python -B -m scripts.workflow_release --version v1.2.3 --output /path/to/fresh/d
 ```
 
 1. The builder reuses the standalone exporter and tests a fresh extraction before writing `numericbridge-workflow-v1.2.3.zip` and `.zip.sha256`.
-2. Tag the reviewed source commit as `workflow-v1.2.3`, create a GitHub Release draft titled `NumericBridge Workflow v1.2.3`, upload both assets, and verify the checksum on a fresh GitHub download before publishing (never overwrite existing releases or assets).
+2. Tag the reviewed source commit as `workflow-v1.2.3` and either upload the locally built assets to a GitHub Release draft titled `NumericBridge Workflow v1.2.3` or dispatch [workflow-release.yml](../.github/workflows/workflow-release.yml) on that tag. Verify the checksum on a fresh GitHub download before publishing (never overwrite existing releases or assets).
 3. Legacy `skills-v*` releases keep their tags, downloads, and [legacy release workflow](../.github/workflows/skills-release.yml).
 
 The workflow engine fingerprints its own implementation files, so engine changes
