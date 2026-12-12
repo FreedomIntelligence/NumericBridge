@@ -1,112 +1,61 @@
 # NumericBridge MCP integration
 
-The Numeric workflow owns experiments and local delivery. NumericBridge owns
-community intake, review, publication, and any related upstream PR. The Numeric
-workflow uses the MCP interfaces below. Do not call the review CLI,
-open an issue, create a PR, or contact upstream on the contributor's behalf.
+**Boundary of ownership**: The Numeric workflow owns experiments and local delivery; NumericBridge owns community intake, review, publication, and upstream PRs. Workflow agents use **only** the MCP tools below—never invoke the review CLI, open upstream issues/PRs, fork, or contact upstream directly.
 
 ## Endpoints and setup
 
-| Caller | Endpoint or command |
+| Caller | Endpoint / command |
 |---|---|
 | Public search MCP client | `https://numericbridge.com/mcp` (Streamable HTTP, read-only, no token) |
-| Local contribution MCP (public intake, if enabled) | `python -B -m community.mcp_submission --intake https://numericbridge.com/v1/public-submissions`; no token file |
+| Local contribution MCP (public intake, if advertised) | `python -B -m community.mcp_submission --intake https://numericbridge.com/v1/public-submissions` (no token file) |
 | Local contribution MCP (authenticated) | `python -B -m community.mcp_submission --intake https://numericbridge.com/v1/submissions --token-file /private/upload-token` |
 
-For public intake, set `--intake` to the URL in the trusted site's
-`data/community-service.json` (`public_submission`, `auth: "none"`) and omit
-`--token-file`. If that entry is absent and there is no separately verified
-public URL, keep drafts local or use authorized authenticated intake. Configure
-any authenticated upload credential outside prompts, tool arguments, and logs.
-The [local contribution MCP resolves the official catalog automatically](README.md#get-a-verified-catalog-snapshot). Call `check_contribution_catalog` early when contribution is allowed; a failed check does not block evaluation. At preparation, use the tool again (or let `prepare_contribution` retry). Preserve local results and the resume point on `catalog_unavailable`; do not ask contributors to bring a snapshot or checksum.
-Use a client with form elicitation unless consent was already recorded or the
-user confirms from their own terminal.
-The workflow never sends the HTTP request itself. The public HTTPS endpoints
-require no SSH tunnel. For private tunneling on port 8788, use authenticated
-intake or configure the public server and client with the same loopback URL.
-The configured destination is bound into the draft; changing it requires a
-new preview and confirmation.
+- **Discover public intake**: Read `data/community-service.json` (`public_submission`, `auth: "none"`). If absent and no verified public URL exists, keep drafts local or use authenticated intake. Keep upload tokens out of prompts, tool args, and logs.
+- **Automatic catalog resolution**: The [local contribution MCP fetches the official catalog snapshot](README.md#get-a-verified-catalog-snapshot). Call `check_contribution_catalog` early when sharing is allowed (failure never blocks evaluation; `prepare_contribution` retries). On `catalog_unavailable`, keep local results + resume point—never ask the contributor for a snapshot or checksum.
+- **Transport & binding**: Use a form-elicitation client unless consent is already recorded or the user confirms in their terminal. Workflows never make direct HTTP uploads. Public HTTPS needs no SSH tunnel (for private `:8788` tunneling, use authenticated intake or match loopback URL on server and client). Changing destination requires a new preview and consent.
 
 ## Lookup after request confirmation
 
-Call the official [`search_community` MCP](README.md#mcp-search) and read its
-structured response. Keep `retrieval.index_sha256` with the result. See the
-[workflow](../skills/numericbridge/references/workflow.md#route-community-results)
-for how to use matches and when to skip lookup.
+Call [`search_community`](README.md#mcp-search) and retain `retrieval.index_sha256` with the result. Follow [route-community-results](../skills/numericbridge/references/workflow.md#route-community-results) for how matches steer diagnosis and when to skip lookup.
 
 ## Offer contribution after local delivery
 
-Workflow agents submit local PR/MR drafts only to NumericBridge intake. Never
-open or update PRs/MRs (including drafts) in the original upstream repository,
-create public forks, or push branches to publish those drafts. Read upstream
-repositories for verification and templates only. NumericBridge maintainers
-review the community submission and handle any upstream filing. An existing
-upstream PR does not count as a NumericBridge contribution or receipt.
+**Hard rule**: Submit PR/MR drafts **only** to NumericBridge intake. Never open/update upstream PRs/MRs (including drafts), create public forks, or push branches. Read upstream repos for verification and PR templates only. Existing upstream PRs do not count as a NumericBridge receipt.
 
-1. Call `community_contribution_capabilities` before preparing a contribution.
-   Respect a prior refusal or no-share instruction. Prepare only publicly
-   shareable results and minimum evidence. Public intake accepts only new
-   anonymous drafts, not named credit or revisions. Use authenticated intake
-   when the user wants named credit or a revision; do not silently convert
-   named consent to anonymous consent. A credit choice does not authorize
-   sending. Never derive a name from local identity.
-2. Call `prepare_contribution` with a [typed contribution](README.md#typed-contribution-input).
-   Use `inspect_upstream_pr_template` before preparing a patch candidate. Show
-   both `preview.additions` (eligible to publish) and `preview.review_evidence`
-   (maintainers only). Optionally pass `attribution_mode`: `anonymous` (omit
-   `attribution_name`), `nickname` (chosen name), or `github` (chosen
-   `@username`; no login), and `supersedes` (prior receipt IDs). `ready` returns
-   `preview`, `draft_id`, and `draft_sha256`; preparation never sends. Do not use
-   the legacy catalog tool to route around an unsupported or untrusted template.
-3. Named credit covers the NumericBridge site, the community PR, and any related
-   upstream PR filed by maintainers. When `request.json` records
-   `community_contribution.consent: "share"`, pass `consent_record` (the
-   `request.json` path) to `submit_community`: it verifies matching attribution
-   and a clean private-identifier scan, then submits without an interactive
-   form. Without prior intake consent, show the preview, destination, and credit
-   and call `submit_community` with only `draft_id` and `draft_sha256` so its
-   form asks once. A token-free destination does not waive consent. Changing
-   credit or destination requires a fresh preview and approval.
-4. On `received`, retain `receipt_id` and report that the contribution is
-   pending review. `reused: true` means the receipt already existed. If the
-   result includes `status_lookup_warning`, the private status credential could
-   not be saved locally. Retain the receipt ID; to recover status access, retry
-   only that same reviewed draft through the consent flow.
-   `declined` or `cancelled` ends the offer. For `invalid_draft`,
-   `approval_unavailable`, `intake_unavailable`, or `submission_failed`, keep
-   the draft and report the blocker; do not bypass the tool or auto-send.
-   Finish local delivery regardless of the publication outcome.
+1. **Capabilities & consent check**: Call `community_contribution_capabilities`. Respect any prior refusal/no-share instruction.
+   - Public intake accepts **new anonymous drafts only** (no named credit, no `supersedes`).
+   - Named credit or revisions require authenticated intake—never silently downgrade named consent to anonymous or infer a name from local identity.
+2. **Prepare draft**: Call `inspect_upstream_pr_template` before any patch, then call `prepare_contribution` with a [typed contribution](README.md#typed-contribution-input).
+   - Display both `preview.additions` (publishable) and `preview.review_evidence` (maintainers only).
+   - Optional params: `attribution_mode` (`anonymous` without `attribution_name`, `nickname`, or `github` `@username` without login) and `supersedes` (prior receipt IDs).
+   - `ready` returns `preview`, `draft_id`, `draft_sha256` (never uploads). Never use the legacy catalog tool to bypass an unsupported/untrusted template.
+3. **Confirm & submit**:
+   - Named credit covers the NumericBridge site, community PR, and any maintainer-filed upstream PR.
+   - If `request.json` has `community_contribution.consent: "share"`, pass `consent_record` (`request.json` path) to `submit_community` (verifies matching attribution and clean privacy scan, submits without interactive form).
+   - Otherwise, show preview, destination, and credit, then call `submit_community(draft_id, draft_sha256)` so the MCP form asks once. Token-free intake never waives consent; changing credit or destination requires a fresh preview and approval.
+4. **Handle outcome** (finish local delivery regardless of outcome):
+   - `received`: save `receipt_id` (`reused: true` means already recorded). On `status_lookup_warning`, keep `receipt_id` and retry only that exact reviewed draft via the consent flow to recover the local status credential.
+   - `declined` / `cancelled`: close the offer.
+   - `invalid_draft` / `approval_unavailable` / `intake_unavailable` / `submission_failed`: keep the draft and report the blocker; never bypass or auto-send.
 
-`review_state: pending_review` is an intake acknowledgment, not publication.
-Call `community_submission_status` with `receipt_id` to inspect the inbox
-review state. For public intake, use the same configured endpoint and draft
-directory; the local client attaches the private receipt credential. Never ask
-for the token in a prompt, tool call, or log. Status values include
-`pending_review`, `needs_information`, `accepted`, `declined`, and `published`;
-a result can also include `superseded_by` or linked PRs. Use `search_community`
-to verify a published case is live in the deployed search index.
+**Status tracking**: `review_state: pending_review` confirms inbox receipt, not publication. Poll with `community_submission_status(receipt_id)` (same endpoint + draft dir for public intake; client attaches the private credential automatically—never print or prompt for the token). States: `pending_review`, `needs_information`, `accepted`, `declined`, `published` (plus optional `superseded_by` or linked PRs). Confirm public visibility via `search_community`.
 
 ## Recover a legacy checkpoint
 
-If local delivery is complete but an older checkpoint asks for a catalog
-archive, leave the original checkout, measurements and request unchanged.
-Install the [local contribution dependencies](requirements-mcp.txt) in an
-isolated interpreter and run from the **current verified tooling checkout**:
+When local delivery is finished but an older checkpoint requests a catalog archive, leave the original checkout, measurements, and request intact. From the **current verified tooling checkout** in an isolated env with [requirements-mcp.txt](requirements-mcp.txt):
 
 ```sh
 python -B -m community.contribution_resume --case-dir CASE --drafts PRIVATE_DRAFTS
 ```
 
-The command finds the typed input from the old checkpoint, validates local
-delivery, fetches the official catalog and writes a digest-bound local preview.
-It does not edit the case, rerun it, ask for consent, or call intake. Do not
-transfer the full case or raw evidence to this tool's catalog endpoint.
+It extracts typed input, validates local delivery, fetches the official catalog, and writes a digest-bound preview—without editing/rerunning the case, asking consent, calling intake, or uploading case data.
 
-`setup_required` means the local tool or its inputs are not ready;
-`catalog_unavailable` is a service/cache validation blocker, not a request for
-an archive. `preview_ready` with `awaiting_consent` is a verified preview, not
-approval. Show the exact draft and use the normal consent-aware submission tool
-only when authorized (set its `--drafts` to the same private directory).
-`already_received` reuses a bound receipt; `receipt_unverified` requires
-reconciliation and must not trigger a second send. A local-only decision stays
-local.
+| Result | Meaning & next step |
+|---|---|
+| `setup_required` | Local tool or inputs not ready. |
+| `catalog_unavailable` | Service/cache validation blocker (not a request for a manual archive). |
+| `preview_ready` + `awaiting_consent` | Verified preview (not approval); present exact draft and submit via normal consent-aware tool with the same `--drafts` dir when authorized. |
+| `already_received` | Reuses an existing bound receipt. |
+| `receipt_unverified` | Requires reconciliation; **never** trigger a second send. |
+
+A local-only decision always stays local.

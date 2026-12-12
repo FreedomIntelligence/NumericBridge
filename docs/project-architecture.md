@@ -1,54 +1,38 @@
 # NumericBridge：项目组成
 
-**定位：面向 RL 的精度对比诊断与修复优化框架。主要交付是 Skill + Tools。**
+**定位：面向多硬件与软件栈（Inference / SFT / RL / Diffusion）的精度对比、诊断、修复与算子优化框架，主要交付形态为 Skill + Tools。**
 
-## 使用与交付
+## 入口与执行链路
 
-Agent 从 [NumericBridge Skill](../skills/numericbridge/SKILL.md) 进入。[流程规范](../skills/numericbridge/references/workflow.md)定义执行分支和交接。Agent 按当前步骤读取适配、对比或修复 Skill，沿用已确认的需求、运行身份和证据位置。RL 采集与指标见 [RL 方法](../skills/precision-compare/references/rl.md)。
+- Agent 从 [NumericBridge Skill](../skills/numericbridge/SKILL.md) 进入，由 [流程规范](../skills/numericbridge/references/workflow.md) 与阶段 playbook 路由各阶段交接。
+- 按需加载对应专业 Skill：`framework-adapt`（环境适配）、`precision-compare`（采集对比与验收，含 [RL 方法](../skills/precision-compare/references/rl.md) 与 [Diffusion 方法](../skills/precision-compare/references/diffusion.md)）、`precision-repair`（分诊、二分定位、交叉重放与最小修复）、`operator-optimize`（对照 FP64 测量配置、后端与 kernel 变体，Ascend NPU 可选 `cannbot` 接口）。
+- 专题设计参考：[RL 首例设计](rl-precision-workflow-proposal.md)、[整模型评测手册](model-precision-evaluation-plan.md)。
 
-[RL 首例设计](rl-precision-workflow-proposal.md)用于选择研究案例和设计对照。[整模型评测手册](model-precision-evaluation-plan.md)用于明确要求整模型覆盖的任务。
+## 目录与仓库分工
 
-## 目录归属
-
-| 目录 | 放什么 |
+| 目录 / 仓库 | 归属与职责 |
 |---|---|
-| [skills/](../skills/numericbridge/SKILL.md) | NumericBridge 总入口、各阶段工作方法和专用工具（对比与验收在 precision-compare，诊断分诊、定位、交叉重放与诊断状态在 precision-repair） |
-| [tools/](../tools/README.md) | 实际共用的命令执行、依赖工作流、资源核验和证据工具 |
-| [community/](../community/README.md) | site/ 保留前端版本；records/ 管理校验与检索，数据由[服务器目录](community-storage.md)发布 |
-| [scripts/](../scripts/README.md) | 安装、数据导出、仓库与发布校验等维护脚本 |
-| 本地 research/（Git 忽略） | 可选的 RSI 研究实验，代码与状态保留本地，不上传 GitHub |
-| 本地 tests/（Git 忽略） | 开发回归，仅供本地维护，不上传 GitHub |
-| docs/ | 现行使用指南；最终报告和证据由服务器存储 |
-| .github/ | GitHub 自动化配置 |
-| 本地私有 projects/、runs/ | 原生案例、资源配置、原始数组、完整日志与过程记录 |
+| [skills/](../skills/numericbridge/SKILL.md) | 5 个可安装 Skill（`numericbridge`、`framework-adapt`、`precision-compare`、`precision-repair`、`operator-optimize`）及其专用脚本与参考文档 |
+| [tools/](../tools/README.md) | 跨 Skill 复用的工作流编排、案例引导（`bootstrap_case.py`）、环境对齐检查（`check_env_parity.py`）、CPU 参考规划（`cpu_reference.py`）、配方索引（`recipe_lookup.py`）、日志摘要（`summarize_log.py`）与证据工具 |
+| [community/](../community/README.md) | `site/` 记录前端版本 pin；`records/` 提供校验与检索；`mcp_search.py` / `mcp_submission.py` / `intake.py` 提供社区检索与投稿服务；正式数据由 [服务器目录](community-storage.md) 发布 |
+| [scripts/](../scripts/README.md) | 独立 Skill 安装导出、搜索索引生成、仓库与发布校验脚本 |
+| `docs/` | 现行架构、存储、历史整合与发布规范 |
+| `.github/` | GitHub Actions 自动化校验配置 |
+| 本地私有目录（Git 忽略） | `projects/`、`runs/`（案例、原始数组与完整日志）、`tests/`（本地回归）、`research/`（可选 RSI 研究实验） |
+| 关联独立仓库 | `NumericBridge-site`（纯前端代码）、`NumericBridge-admin`（私有维护者审稿后台、派单与持久运维记忆） |
 
-这些目录按用途分工，不是用户必须理解或依次启动的架构层。
-安装包包含 numericbridge、framework-adapt、precision-compare、precision-repair、operator-optimize。operator-optimize 接在诊断之后，对照 FP64 测量配置、后端和 kernel 方案的精度与速度。
+## 工具分层与独立安装
 
-## 工具放置与安装
+- 对比专用脚本（数组/分布比较、采集适配器与专用回放）保留在 `precision-compare/scripts/`；被多 Skill 复用的工具统一放在根目录 `tools/`，只维护一份实现。
+- 使用 `python -B -m scripts install --output NEW_DIRECTORY` 导出离线可运行的独立 Skill 包（自动打包所需 `tools/`，无需 `research/`、维护脚本或网站服务；详见 [scripts/README.md](../scripts/README.md)）。
 
-数组/分布比较、采集适配和比较专用回放继续放在 Compare 的 scripts/ 中。
-被多个 Skill 或研究运行器实际复用的工具才放在根目录 tools/。
-Skill 脚本保留调用入口，共用工具只维护一份实现。
+## 可选研究与版本边界
 
-使用 `python -B -m scripts install --output NEW_DIRECTORY` 导出独立 skills。
-导出器把所需 tools/ 一并放入 Compare 的 scripts/，离开仓库也可运行，
-不需要 research/、维护脚本或网站服务。维护命令见 scripts/README.md。
+- 日常精度任务不依赖 RSI；`research/` 仅本地启用且不随公开仓库分发。
+- 工具变更后须重新验证受影响范围，历史运行与旧回执不自动升级；路径调整不篡改历史证据中的原始路径，也不补造缺失证据。
 
-## 可选研究与身份
+## 数值与发布边界
 
-日常 Skill 使用不依赖 RSI。research/ 不随公开仓库分发，仅在本地明确需要自动研究迭代时启用。
-研究快照及版本身份包含 research/、skills/ 和实际依赖的 tools/；
-工具改变后必须重新验证受影响范围，历史运行及旧版本回执不自动升级。
-旧目录改名不修改历史证据中的源路径，也不追溯补造缺失证据。
-
-## 结果边界
-
-比较差异不自动等于缺陷，GPU 不是数学 oracle，采集完成不代表数值验收。
-组件结果不等于完整 RL、参数更新或长计算图通过。用户未给出验收标准时，使用版本化默认档 `nb-default-v1`（[验收说明](../skills/precision-compare/references/acceptance.md)）判定通过、有差距或不通过，并在交付中注明所用档位；历史记录保持原样。
-公开内容遵循[发布规则](publication.md)，原始结果和引用证据保持不可变。
-社区以案例关联评测、问题、多个方案和原任务复验；同一问题可对应本地补丁、配置策略或较新版本的修复途径。
-当前发布范围以[官网归档](https://numericbridge.com/archive.html)为准。
-其中 26 条 Skills/Agent 评测单列为工作流评测；测量视图不计为独立实验。
-[records 的检索接口](../community/records/README.md)支持按实际硬件、模型、库版本和任务筛选案例；网页的精度案例库（`#/cases`）展示问题、修复方案及各方案的复验结果。
-只有明确来源支持的关系才入库；源码检查、原任务复验、候选选择与数值验收分别表达。
+- **严格区分语义**：存在差异不等于缺陷，GPU 不是数学 oracle，跑通采集不等于数值验收通过；组件通过不等于完整 RL/更新/长链通过。
+- **默认验收档位**：未指定标准时，文本/训练使用 `nb-default-v1`，扩散/视频生成使用 `nb-diffusion-v1`（见 [acceptance.md](../skills/precision-compare/references/acceptance.md)），交付时明确注明所用档位。
+- **社区与不可变性**：公开内容遵循 [发布规则](publication.md)，原始测量与证据不可变；社区以 Case 串联评测、问题、多套方案（本地补丁、配置策略、升级版本）及原任务复验，发布范围以 [官网归档](https://numericbridge.com/archive.html) 与 [精度案例库](https://numericbridge.com/#/cases) 为准，机器检索见 [community/records/README.md](../community/records/README.md)。

@@ -1,9 +1,6 @@
 # Bounded diagnostic rounds
 
-Use [diagnostic_round.py](../scripts/diagnostic_round.py) for a repeatable
-launch/stop decision when the original case has not passed. Keep the ledger next
-to `diagnosis.json`; the latter still owns hypotheses, findings and draft decisions.
-Do not use the ledger to launch jobs or to change the original verdict.
+Use [diagnostic_round.py](../scripts/diagnostic_round.py) to make repeatable launch/stop decisions when original acceptance has not passed. Keep the ledger beside `diagnosis.json` (which still owns hypotheses, findings, and draft decisions). Never use the ledger to launch jobs or alter the original verdict.
 
 ```sh
 python scripts/diagnostic_round.py round --input diagnostic-round.json
@@ -12,97 +9,64 @@ python scripts/diagnostic_round.py probe --input probe-control.json
 
 ## Plan, spend and resume
 
-A v1 ledger is a JSON object:
+### Ledger schema (v1 JSON)
 
 | Field | Value |
 |---|---|
 | `schema_version` | `1` |
-| `trigger` | Acceptance `verdict: "fail"` and `evidence` (report reference), or a `native_failure` trigger as shown below |
-| `accelerator_seconds_limit`, `check_limit` | Approved limits for this round, expressed as integers; count accelerator-seconds across all devices |
-| `prior_accelerator_seconds`, `prior_checks` | Optional spend/count outside the listed checks but charged to this budget; do not count the same work twice |
-| `checks` | Checks in work order, including negative, interrupted and blocked checks |
-| `bounded_delivery` | Optional `established`, `not_established`, `reopen_when`, and `evidence` (nonempty list of report references) |
+| `trigger` | Acceptance `verdict: "fail"` + `evidence` (report ref), or a `native_failure` object (below) |
+| `accelerator_seconds_limit`, `check_limit` | Approved integer limits for this round (count accelerator-seconds across all devices) |
+| `prior_accelerator_seconds`, `prior_checks` | Optional spend/count outside `checks` charged to this budget (never double-count) |
+| `checks` | Checks in execution order, including negative, interrupted, and blocked checks |
+| `bounded_delivery` | Optional `established`, `not_established`, `reopen_when`, and nonempty `evidence` list |
 
-If a supported native run fails before acceptance, record the original failure
-and a separate run reproducing it under comparable conditions:
+**Native failure trigger** (supported native run fails before acceptance; requires original failure + separate reproduction under comparable conditions showing the same failure—a log label alone is insufficient; no acceptance verdict exists yet):
 
 ```json
 {"kind":"native_failure","evidence":"original/summary.json","reproduction":"repeat/summary.json"}
 ```
 
-Save that object for `diagnosis_state.py init --native-failure` and use it as
-`trigger` in the round ledger. The evidence must show the same failure; a log
-label alone does not prove it. There is no acceptance verdict yet.
+Pass this object to `diagnosis_state.py init --native-failure` and set it as `trigger` in the ledger.
 
-Each check needs `id`, `kind` (`offline`, `native`, `probe`), `phase`,
-`fingerprint`, `question`, `on_match`, `on_mismatch`, and
-`estimated_accelerator_seconds`. The optional `resource` defaults to `cpu` for
-`offline` and `accelerator` otherwise. Set `resource: "cpu"` for CPU-native
-runs or taps; only CPU-only checks use zero accelerator seconds. The two outcomes
-must lead to distinct next decisions. Build the fingerprint from the relevant
-inputs, runtime, batch/coordinates, method and factor under test; a new label
-alone does not justify re-running a negative. Use `depends_on` for earlier checks
-whose usable results this one consumes. Use `after` to wait for an earlier check
-to finish even if it failed to produce usable evidence. A check with `after` is
-diagnostic-only: use it to investigate a crash or capture fault, not to attribute
-the original discrepancy. Do not put one prerequisite in both lists. Keep
-independent, low-cost checks ahead of broad native sweeps.
+### Check fields & dependencies
 
-- `planned`: eligible if dependencies and budget allow. Reuse a finished
-  check with the same fingerprint and a usable `match` or `mismatch`. A probe
-  must also pass the exact control. Reference the `reused` source rather than
-  launching it. `unusable_prior_result` means the same fingerprint finished
-  without usable evidence; do not relaunch it. `unusable_dependency` names a
-  required result that cannot support attribution. Replan from independent
-  evidence or make a material change to the method before retrying.
-- `running`: attach `job_receipt`. Reconcile the native process first; a wrapper
-  timeout is not terminal evidence. The result can expose one independent check
-  that fits alongside existing reservations. Leave dependents waiting.
-- `finished`: store `actual_accelerator_seconds`, `outcome` (`match`, `mismatch`,
-  `inconclusive`) and `evidence` (one or more references). For `probe` also store
-  `probe_control`. A crashed probe without paired receipts can be recorded as
-  `inconclusive`, not as an attribution claim. `settled` preserves the outcome
-  and evidence; the budget still counts the run. `usable_result: false` prevents
-  reuse and blocks consumers through `depends_on`. An `after` follow-up can have
-  a decision about the fault but is marked `diagnostic_only` and cannot support
-  original attribution.
-  Include any deliberately repeated runs in one check and charge all of them.
-- `blocked`: provide `blocker` (`access`, `resource_scope`, `missing_evidence`)
-  and a concrete `detail`. Budget-blocked planned checks are marked `budget`
-  by the tool. Increase limits only under an explicit new resource grant.
+- **Required fields**: `id`, `kind` (`offline`, `native`, `probe`), `phase`, `fingerprint`, `question`, `on_match`, `on_mismatch`, `estimated_accelerator_seconds`.
+- **Resource**: Optional `resource` defaults to `cpu` for `offline`, `accelerator` otherwise. Set `resource: "cpu"` for CPU-native runs/taps; only CPU-only checks charge `0` accelerator-seconds.
+- **Branching & fingerprinting**: `on_match` and `on_mismatch` must produce distinct next decisions. Derive `fingerprint` from inputs, runtime, batch/coordinates, method, and factor under test (a new label never justifies re-running a negative).
+- **Dependencies** (never put one prerequisite in both lists):
+  - `depends_on`: consumes usable results from earlier checks.
+  - `after`: waits for an earlier check to settle even if unusable; marks the follow-up **diagnostic-only** (crash/capture debugging, never original attribution).
+- Order cheap, independent checks ahead of broad native sweeps.
 
-`run_check` recommends the first eligible planned check; update its state when
-it launches. `reconcile_running` does not authorize a duplicate launch.
-`summarize` asks for the supported boundary or a new discriminating check.
-`deliver_bounded` requires no running or eligible check and explicit evidence,
-limits and a restart condition. Cite diagnostic-only or unusable results in the
-fault notes, not in `bounded_delivery.evidence` for original attribution. Check
-all open hypotheses are represented; this is not a substitute for
-`diagnosis_state.py audit`. Bounded findings do not change the original verdict
-or create one for a native failure. To claim a pass, rerun acceptance on the
-original supported workload.
+### Check states
+
+| State | Rules |
+|---|---|
+| `planned` | Eligible when dependencies and budget allow. Reuse a finished check with matching `fingerprint` + usable `match`/`mismatch` (and passing exact control for `probe`) by referencing `reused`. `unusable_prior_result` / `unusable_dependency` block relaunch—replan from independent evidence or materially change the method first. |
+| `running` | Attach `job_receipt`. Reconcile the native process first (a wrapper timeout is not terminal). One independent check may run alongside existing reservations; dependents wait. |
+| `finished` | Record `actual_accelerator_seconds`, `outcome` (`match`, `mismatch`, `inconclusive`), `evidence` (≥ 1 ref), and `probe_control` (for `probe`). Crashed probes without paired receipts are `inconclusive`, never attribution. `settled` preserves outcome/evidence while still charging budget. `usable_result: false` prevents reuse and blocks `depends_on`. `after` follow-ups stay `diagnostic_only`. Charge all deliberate repeats inside one check. |
+| `blocked` | Record `blocker` (`access`, `resource_scope`, `missing_evidence`) and concrete `detail` (the tool sets `budget` for budget-blocked checks). Increase limits only with an explicit new resource grant. |
+
+### Actions & delivery boundaries
+
+- `run_check` recommends the first eligible `planned` check (update state upon launch).
+- `reconcile_running` reconciles active jobs without authorizing duplicate launches.
+- `summarize` requests either the supported boundary or a new discriminating check.
+- `deliver_bounded` requires zero running/eligible checks plus explicit evidence, limits, and restart condition. Put diagnostic-only/unusable results in fault notes, **never** in `bounded_delivery.evidence` for original attribution.
+- Verify all open hypotheses via `diagnosis_state.py audit` (this ledger does not replace it). Bounded findings never alter the original verdict or fabricate one for a native failure; claiming a pass requires rerunning acceptance on the original supported workload.
 
 ## Exact same-side probe control
 
-Before attributing a difference to an instrumented native path, pair a small
-untapped run with a tapped run on the **same side**. A probe control is a v1 JSON
-object with `untapped` and `tapped` run receipts. Each has:
+Before attributing a difference from an instrumented native path, pair a small **untapped** run with a **tapped** run on the **same side** (`probe-control.json`, v1 JSON with `untapped` and `tapped` receipts):
 
-- `side`, a distinct `run_id` and an `evidence` reference to its native receipt;
-- SHA-256 fields `workload_sha256`, `runtime_sha256`, `schedule_sha256`, and
-  `coordinates_sha256` for the actual inputs, shared runtime/configuration
-  excluding the probe, observed native schedule and paired endpoint coordinates;
-- `expected` and `observed` endpoint items in the pilot and `endpoint_sha256`
-  of their canonical bytes in coordinate order (for example, serving scores or
-  SFT gradients). Require full coverage of the declared pilot, not of the whole
-  model. Include all ranks that contribute to the claim.
+| Receipt field | Meaning |
+|---|---|
+| `side`, `run_id`, `evidence` | Same `side`, distinct `run_id`, native receipt reference |
+| `workload_sha256`, `runtime_sha256`, `schedule_sha256`, `coordinates_sha256` | SHA-256 of actual inputs, shared runtime/config (excluding probe), observed native schedule, and paired endpoint coordinates |
+| `expected`, `observed`, `endpoint_sha256` | Pilot endpoint counts and canonical-byte SHA-256 in coordinate order (e.g., serving scores or SFT gradients); requires full coverage of the declared pilot across all contributing ranks |
 
-The v1 gate requires equal endpoint digests and full, equal pilot coverage. A
-changed schedule, endpoint, coordinate set or incomplete pilot invalidates this
-probe for attribution even if selected metrics happen to agree. Do not repack
-the original batch or treat a different execution path as a no-op control.
-For a genuinely noisy native path, use independently repeated no-probe evidence
-under the existing [repeat-noise policy](../../precision-compare/references/acceptance.md);
-report the capture as diagnostic-only if exact fidelity cannot be established.
-The interface verifies receipt consistency, not raw tensor bytes or that a
-caller measured the declared inputs; archive the native receipts for replay.
+**Gate rules:**
+- v1 requires identical `endpoint_sha256` and full, equal pilot coverage. Any schedule/endpoint/coordinate change or incomplete pilot invalidates attribution even if summary metrics agree.
+- Never repack the original batch or treat a different execution path as a no-op control.
+- For genuinely noisy native paths, use repeated no-probe runs under the [repeat-noise policy](../../precision-compare/references/acceptance.md) and mark unverified captures diagnostic-only.
+- The tool validates receipt consistency (not raw tensor bytes); archive native receipts for replay.

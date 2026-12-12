@@ -1,11 +1,8 @@
 # Evaluation integration planning
 
-The implementation lives in `scripts`; invoke the module commands below. GitHub configuration lives separately in `.github/`.
+Implementation lives in `scripts/` (GitHub CI config lives separately in `.github/`).
 
-`plan_history_integration.py` builds a private append-only candidate from a base
-evaluation history and named source histories. It does not publish records,
-modify inputs, copy evidence, merge branches, or establish numerical acceptance.
-Use it before moving privately retained measurements into the public catalog.
+`plan_history_integration.py` builds a private append-only candidate from a base evaluation history and named sources without publishing, editing inputs, copying evidence, merging branches, or asserting numerical acceptance.
 
 ```sh
 python -B -m tools.record_run \
@@ -16,52 +13,17 @@ python -B -m tools.record_run \
   --output /private/new-integration-plan
 ```
 
-Use a fresh private output directory. Keep generated plans out of commits; they
-contain input paths and may contain private records. Each input's parent `site`
-directory must contain its evidence paths. For a Git branch, stage its catalog
-and relevant evidence together into a private directory first. The tool never
-fetches remote URLs or treats a local Git revision as publicly reachable.
+## Planning & audit rules
 
-The base order and metadata are retained. New IDs append in source order;
-identical records deduplicate while retaining every source membership. Different
-content under the same ID produces an explicit conflict, exit code 2, and no
-candidate. Missing IDs, duplicate IDs/JSON keys, incompatible schemas and
-non-finite JSON values reject the input. Dates, coverage, status, acceptance,
-settings and metrics remain unchanged. A candidate is not a published snapshot;
-its base `updated_at` deliberately remains unchanged.
-
-`audit.json` pins input SHA-256 values and inspects direct evidence references
-for additions. It reports missing or escaping paths, unresolved external URLs,
-explicit private archive provenance, unverified archive revision reachability,
-files over 50 MiB, unreviewed archives and selected runtime identifiers. Text
-scanning is bounded to 8 MiB per file. Archives are hashed but never unpacked.
-This check is deliberately incomplete: a clean scan does not certify privacy,
-replayability, scientific validity or publication readiness. Every addition
-requires review, including evidence shared with another input.
-
-Publish newly derived statistics and sanitized reports under new paths when raw
-artifacts contain private execution details. Describe retained private evidence,
-replay limits and provenance accurately. Preserve original records and evidence;
-do not silently replace historical archive links or rewrite partial runs as
-completed. Public hardware aliases can be supplied in a separate presentation
-mapping without changing original source bytes. Compare observations do not
-establish a confirmed Repair or hardware causality. Preserve unknown acceptance.
-
-Before proposing a catalog update, run the history, differences and immutability
-validators, the full public unit suite and repository validation. Frontend
-integration is a separate task; this planner changes no page or UI contract.
+- **Isolated staging**: Write to a fresh private output dir and keep plans out of Git (they embed local paths and may contain private records). Each source's parent `site` dir must hold its referenced evidence; for a Git branch, stage its catalog and evidence together first (the tool never fetches URLs or assumes local commits are public).
+- **Merge semantics**: Base order, metadata, and `updated_at` remain intact. New IDs append in source order; identical records deduplicate while tracking every source. Conflicting content for an existing ID exits with code `2` and writes no candidate. Missing/duplicate IDs, duplicate JSON keys, schema mismatches, and non-finite numbers are rejected.
+- **`audit.json` bounds**: Pins input SHA-256s and flags missing/escaping paths, unresolved URLs, private archive provenance, unverified archive revision reachability, files > `50 MiB`, unreviewed archives, and selected runtime IDs (text scan capped at `8 MiB`/file; archives hashed without unpacking). **Not a privacy or validity certification**—manually review every addition, including shared evidence.
+- **Sanitization & provenance**: Publish derived stats/sanitized reports under new paths when raw files hold private details. Keep original records immutable (never rewrite partial runs as completed or swap historical archive links). Hardware display aliases belong in presentation mappings, not mutated source bytes. Compare results never establish Repair causality; preserve unknown acceptance.
+- **Pre-proposal gate**: Run history, differences, and immutability validators, the public unit suite, and `python -B -m scripts validate`. Frontend integration is separate.
 
 ## Statistics-only evidence
 
-`export_statistics.py` derives a separate evidence bundle from source records
-whose IDs are absent from the base catalog. Existing conflicting IDs are
-rejected. It retains comparison metrics, coordinates, coverage, settings,
-historical dates/status/acceptance, conditions and limitations. The owner's
-confirmed GPU display name is normalized to H200 only in side hardware labels.
-IDs, model revisions, library versions, settings, prose and coordinate references
-retain their source values. The provenance flag states whether a hardware label
-actually changed. Explicit framework metadata is retained as well.
-Source record hashes bind the original inputs; original bytes remain unchanged.
+`export_statistics.py` extracts a standalone bundle for source IDs absent from the base catalog (existing conflicting IDs fail), preserving comparison metrics, coordinates, coverage, settings, dates/status/acceptance, limitations, explicit framework metadata, and source record hashes:
 
 ```sh
 python -B -m scripts export-statistics --base "$SITE/data/evaluations.json" \
@@ -69,21 +31,7 @@ python -B -m scripts export-statistics --base "$SITE/data/evaluations.json" \
   --output /private/new-statistics.json
 ```
 
-The bundle has `kind: "statistics-only"`, a source catalog hash and snapshot
-date, and `evaluations`. Each record has `provenance` instead of the source's
-`archive` and `evidence` links. Its `raw_artifacts_public` and
-`independent_replay_provided` fields are false. Optional original replay scope
-text is retained as a limitation, without claiming replay files are public.
-Unknown top-level fields and selected private execution details require manual
-review rather than being silently dropped. This scan is not a privacy guarantee.
-
-This evidence format is deliberately separate from the existing replay-backed
-history contract. Do not pass it to the live evaluation catalog or imply that
-its source Git revisions are publicly reachable. A future frontend/data migration
-can consume statistics-only evidence explicitly. A successful export establishes
-faithful statistics projection, not independent numerical recomputation.
-
-The thirteen historical supplemental evaluations are already indexed in the
-main evaluation catalog. Do not republish them as another campaign or append
-their statistics as new experiments. The exporter is reusable maintenance
-tooling; using it does not require adding another checked-in statistics snapshot.
+- **Display normalization**: Normalizes the owner's confirmed GPU label to `H200` in side hardware labels only (recording a provenance flag if changed); IDs, revisions, versions, settings, prose, and coordinates stay verbatim.
+- **Bundle schema**: `kind: "statistics-only"`, source catalog hash, snapshot date, and `evaluations` (each carries `provenance` instead of `archive`/`evidence`, with `raw_artifacts_public: false` and `independent_replay_provided: false`). Unknown top-level fields and private details require manual review.
+- **Boundary**: Deliberately separate from the replay-backed live evaluation catalog—do **not** feed it into live `evaluations.json` or imply source Git commits are public. Exporting establishes faithful projection, not numerical recomputation.
+- **Historical note**: The 13 historical supplemental evaluations are already indexed in the main catalog—do not republish them or commit another snapshot.

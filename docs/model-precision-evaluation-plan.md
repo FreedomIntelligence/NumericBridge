@@ -12,6 +12,19 @@ operator evidence, workload impact and execution cost. A model output difference
 does not by itself identify an incorrect operator. A completed measurement does
 not by itself establish numerical acceptance.
 
+## Quick navigation
+
+| Section | Topic | Section | Topic |
+|---|---|---|---|
+| [1 Start here](#1-start-here) | Case setup & component map | [9 RL](#9-measure-rl-when-enabled) | Rollout/trainer controls |
+| [2 Completion profiles](#2-define-what-complete-means) | Core vs. extended scope | [10 Architecture extensions](#10-cover-architecture-and-deployment-extensions) | MoE, context, deployment |
+| [3 Workload spec](#3-resolve-the-workload-specification) | Hardware, model, runtime lock | [11 Impact & cost](#11-measure-task-impact-and-cost) | Quality & resource budgets |
+| [4 Inputs](#4-pin-and-partition-inputs) | Frozen batches & partitions | [12 Execution order](#12-sequence-the-expanded-evaluation) | Phased run schedule |
+| [5 Repeatability](#5-establish-native-execution-and-repeatability) | Native run & noise floor | [13 Metrics & verification](#13-metrics-and-verification) | Acceptance & checks |
+| [6 Inference](#6-measure-inference) | Logprobs, distributions, cache | [14 Deliverables & gate](#14-deliverables-and-release-gate) | Coverage ledger & report |
+| [7 Operator attribution](#7-attribute-differences-to-operators) | Localization & replay | [15 Method references](#15-method-references) | External/internal links |
+| [8 Training](#8-measure-training) | SFT gradients & updates | | |
+
 ## 1 Start here
 
 1. Read repository `AGENTS.md` and the relevant skill entrypoints. Locate the

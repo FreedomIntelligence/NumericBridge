@@ -1,7 +1,6 @@
 # Community records
 
-This package validates and indexes community evaluations, issues, solutions and
-verification evidence. It runs locally over versioned JSON.
+Local Python validator, indexer, and read-only query engine over versioned JSON catalogs (no browser or running site required).
 
 ```sh
 SITE=/path/to/reviewed/catalog/site
@@ -12,59 +11,37 @@ python -B -m community.records verification --site "$SITE" --id verification-qwe
 python -B -m community.records inventory --site "$SITE"
 ```
 
-Commands accept `--site DIRECTORY`. Read commands accept `--output NEW_JSON`.
-For Agent use, search by hardware, model and framework, then use the returned case
-ID or the solution's `verification_ids`. `case` includes the original settings,
-metrics and relations. `verification` returns the original values with their
-source references and recorded acceptance. These commands read the public catalog
-directly and do not depend on a browser or a running site.
+All commands accept `--site DIRECTORY`; read commands accept `--output NEW_JSON`. For agent lookups, query by hardware/model/framework, then inspect returned case IDs (`case` returns settings, metrics, relations) or solution `verification_ids` (`verification` returns original measurements, source refs, and acceptance).
 
 ## Record organization
 
-| Information | Owner |
+| Information | Authoritative field / file |
 |---|---|
-| Model architecture, parameter size, checkpoint and revision | Evaluation or repair `model` |
+| Model architecture, size, checkpoint, revision | Evaluation or repair `model` |
 | Hardware, libraries, settings | Evaluation sides or repair environment |
-| Framework under test | Evaluation side `frameworks`, repair `affected_library`, or `data/frameworks.json` for historical observations |
+| Framework under test | Evaluation side `frameworks`, repair `affected_library`, or historical `data/frameworks.json` |
 | Measurements, coverage, run status, acceptance | Original evaluation or repair verification |
 | Report-only recommendation veto | Evaluation `recommendation_eligible` |
-| Cases, issues, solutions and their relationships | `data/relations.json` |
-| Upstream PR/MR contributions and append-only status events | `data/upstream.json` |
-| Public titles, summaries and affected workflows | Record `content`, or `data/content.json` for historical records |
-| Reproduction, implementation details and evidence | Referenced source records and evidence files |
-| Search projection | Generated `data/search-index.json` |
+| Cases, issues, solutions, relationships | `data/relations.json` |
+| Upstream PR/MR tracking & append-only events | `data/upstream.json` |
+| Public titles, summaries, affected workflows | Record `content`, or historical `data/content.json` |
+| Reproduction, details, immutable evidence | Referenced source records and evidence files |
+| Search projection | Compiled `data/search-index.json` |
 
-Keep each fact in its owning field. A title states the topic; a summary states
-the observation or proposed change. Put versions, commits, configurations and
-verification outcomes in their structured fields.
-Versions contain version identifiers; local patch and backport descriptions
-belong to solution records. Source revisions have their own commit fields.
-Record a specific unresolved condition where it affects use.
-General reminders about scope, correctness or
-hardware attribution do not belong in every record.
+**Field hygiene**: Keep each fact in its owning field—titles state the topic, summaries state observation/change; put versions, commits, configs, and verdicts in structured fields (local patch/backport notes belong in solution records, commits in revision fields). Record concrete usage caveats only where applicable; omit boilerplate disclaimers.
 
 ### Public content
 
-New evaluations and repairs can include `content`; lifecycle entities can include
-`details.content`. It contains a required localized `title`, an optional localized
-`summary`, and optional `workflows` describing affected inference/SFT/RL usage:
+Attach `content` on new evaluations/repairs (or `details.content` on lifecycle entities) with required localized `title` (≤ 120 chars/lang), optional `summary` (≤ 400 chars/lang), and optional `workflows` (supports `zh` and/or `en`; one language suffices):
 
 ```json
 {
-  "title": {
-    "zh": "LoRA 合并后的输出不一致",
-    "en": "LoRA output changes after merging"
-  },
-  "summary": {
-    "zh": "合并适配器时遗漏偏置。",
-    "en": "Adapter merging omits the bias."
-  }
+  "title": {"zh": "LoRA 合并后的输出不一致", "en": "LoRA output changes after merging"},
+  "summary": {"zh": "合并适配器时遗漏偏置。", "en": "Adapter merging omits the bias."}
 }
 ```
 
-Each localized field supports `zh` and `en`; one language is sufficient. Titles
-are at most 120 characters and summaries at most 400 characters per language.
-For historical records, add the same object to `data/content.json`:
+For historical records, add the entry to `data/content.json` (keeps editorial edits separate from immutable measurements; each typed ID must exist and have at most one definition):
 
 ```json
 {
@@ -79,11 +56,7 @@ For historical records, add the same object to `data/content.json`:
 }
 ```
 
-Typed identities must exist and have one content definition. This keeps editorial
-changes separate from historical measurements. `Catalog.content(kind, id)` returns
-the description; `Catalog.get(kind, id)` returns the original record, locator,
-and public content when present.
-The website and search compiler consume these same fields.
+`Catalog.content(kind, id)` reads the description; `Catalog.get(kind, id)` returns record, locator, and content. Website and search compiler share these fields.
 
 ## Demand retrieval
 
@@ -94,132 +67,47 @@ result = catalog.search({'hardware': '910_9382', 'model': 'Qwen3', 'model_size':
                          'library': 'ms_swift', 'task': 'rl'}, limit=10)
 ```
 
-Hardware, model and framework identify the target. In `search`, `library` names
-the framework under test or repair target on that side. The full dependency
-stack remains in `libraries`. The legacy `cases` command can still look up
-packages in the environment. Use a model group such as
-`Qwen3 Dense` or `Qwen3 MoE` to browse, or an exact recorded checkpoint name
-for a recommendation. The API also accepts `model_size`, task and library version.
-The search normalizes indexed aliases, including H20Z → H200, B20Z → B200 and
-910_9382 → Ascend 910C. Device count and execution settings remain with the
-configuration. Unknown names remain searchable as entered.
-
-On new evaluation sides, use `frameworks` to list the libraries whose execution
-is being evaluated. Each must also appear in that side's `libraries` list.
-Reference-only methods can omit `frameworks`. For historical evaluations,
-`data/frameworks.json` maps evaluation IDs to framework names and their exact
-side IDs. Use `null` when all sides evaluate the framework.
-For historical investigations without an `affected_library`, the `repairs` map
-lists the frameworks tested in the recorded environment without assigning cause.
-
-The response includes normalized input, matching cases, issues, solutions,
-recommendations, version alternatives and source identities. No match returns an
-empty result; the Agent continues its normal evaluation/repair task. Existing
-observations remain available when recommendation support is incomplete.
-`recommendation_gaps` gives the missing requirements as structured codes.
-
-`alternatives` lists supported versions of the same hardware/model/size/library/task
-combination. `--allow-alternatives` permits selecting one. The default query
-returns exact matches. `--query`, `--limit` and `--offset` provide keyword search
-and pagination; `--include-workflows` includes Agent workflow benchmarks.
-
-Recommendation eligibility uses recorded versions, measured coverage and
-verification links. Select an exact checkpoint to retrieve recommendations. Each returned
-configuration retains its checkpoint and revision. Solutions expose their
-`issue_ids` and `verification_ids`.
-The original numerical acceptance field retains its recorded value.
-An evaluation may set `recommendation_eligible` to the boolean `false` to keep
-all its configurations searchable as report-only evidence without recommending
-them or offering them as version alternatives. Search reports `report-only` in
-the affected configuration's `recommendation_gaps` and carries the explicit flag
-in its `record` metadata. Omission preserves the existing rules, and `true` does
-not override any other recommendation gate.
-
-For new records, include `model.architecture` and `model.size` when known. Use the
-architecture name separately from `model.name` and `model.revision`. Use `size`
-for a parameter scale such as `0.5B`, or a decimal count when known precisely.
-Use `tiny` for custom miniature fixtures; they share a size bucket within each
-architecture, with each seed and actual shape preserved in the source record.
-
-The standalone [search tool](../../tools/community_search.py) uses the same
-metadata and is bundled with exported Compare skills. It accepts `--request JSON`,
-`--index FILE_OR_HTTPS_URL` and an optional `--sha256 HASH`.
-
-```sh
-python -B -m scripts export-search --refresh
-python -B -m scripts export-search --check
-```
-
-For evaluations with public evidence but no separate public replay archive,
-set `archive` to `null` and provide the usual `evidence` links.
-
-Regenerate the index after record or content changes. It pins the source catalogs
-and content file. Observation dates describe the experiments; editorial updates
-do not change them.
+- **Query keys**: `hardware`, `model` (model group like `Qwen3 Dense` / `Qwen3 MoE` for browsing, or exact checkpoint for recommendations), `library` (framework under test / repair target; full stack stays in `libraries`; legacy `cases` searches full env), plus optional `model_size`, `task`, `version`, `--query`, `--limit`, `--offset`, `--allow-alternatives`, `--include-workflows`.
+- **Alias normalization**: Indexes normalize `H20Z → H200`, `B20Z → B200`, and `910_9382 → Ascend 910C` while keeping device counts and execution settings on the config; unknown names remain searchable verbatim.
+- **Framework tagging**: List evaluated frameworks in `frameworks` (subset of `libraries`; omit for reference-only sides). Historical sides use `data/frameworks.json` (`null` = all sides; `repairs` map lists tested frameworks without blaming cause).
+- **Response & recommendations**: Returns normalized input, matches (cases/issues/solutions), recommendations, `recommendation_gaps` codes, `alternatives` (same hardware/model/size/library/task on other versions), and source IDs. Empty match → proceed with normal workflow.
+  - Recommendation eligibility requires exact checkpoint, pinned versions, measured coverage, acceptance, and verification links (solutions expose `issue_ids` and `verification_ids`).
+  - `recommendation_eligible: false` keeps an evaluation searchable as report-only (`recommendation_gaps` includes `report-only`, excluded from recommendations/alternatives; `true` never overrides other gates).
+- **Model metadata & archives**: Populate `model.architecture` and `model.size` (`0.5B`, decimal count, or `tiny` for miniature fixtures). If public evidence exists without a separate replay archive, set `archive: null`.
+- **Standalone tool & index refresh**: [tools/community_search.py](../../tools/community_search.py) (`--request JSON`, `--index FILE_OR_HTTPS_URL`, `--sha256 HASH`) is bundled into exported Compare skills. Refresh and verify `data/search-index.json` after record/content updates (observation dates stay unchanged on editorial edits):
+  ```sh
+  python -B -m scripts export-search --refresh
+  python -B -m scripts export-search --check
+  ```
 
 ## Relationships
 
-Lifecycle entities have `id`, `kind`, `scope`, `evidence` and optional `details`.
-Kinds are `case`, `investigation`, `issue`, `candidate`, `verification`, `workload`.
-`candidate` is the storage name for a solution. Entity IDs are stable slugs.
+Lifecycle entities (`id`, `kind`, `scope`, `evidence`, optional `details` with `title`, `sources`, optional `content`, `limitations`):
 
-Every details object has `title` and `sources`. `content` and `limitations` are
-optional. Add `limitations` for concrete technical conditions that affect use;
-omit it when there is nothing additional to record.
-
-| Kind | Additional fields |
+| Kind | Additional fields / enum values |
 |---|---|
-| case | `request`: hardware, model, framework, task, goal; optional `category` |
-| issue | `classification`: confirmed-defect/numerical-discrepancy/unconfirmed-hypothesis |
-| candidate | `solution_type`, `target`, `applicability`, `evidence_level`, `decision` |
-| verification | `method`, `outcome`, `acceptance` source reference |
-| workload / investigation | No additional fields |
+| `case` | `request` (`hardware`, `model`, `framework`, `task`, `goal`); optional `category` (`precision-evaluation`, `repair-investigation`, `workflow-benchmark`) |
+| `issue` | `classification`: `confirmed-defect` / `numerical-discrepancy` / `unconfirmed-hypothesis` |
+| `candidate` (storage name for solution) | `solution_type` (`patch`, `backport`, `upgrade`, `configuration`, `numerical-policy`), `target` (`library`, `version`, `commit`), `applicability`, `evidence_level` (`runtime-tested-in-scope`, `source-inspected`), `decision` (`selected-for-further-study`, `not-selected`, `not-recorded`) |
+| `verification` | `method` (`native-runtime`, `retained-measurements`), `outcome` (`scoped-checks-passed`, `partial`, `mixed-results`, `not-adopted`), `acceptance` source ref |
+| `workload` / `investigation` | Base fields only |
 
-Case categories are `precision-evaluation`, `repair-investigation` and
-`workflow-benchmark`. Solution types are patch, backport, upgrade, configuration
-and numerical-policy. Targets carry library, version and commit. Evidence levels
-are runtime-tested-in-scope and source-inspected. Decisions are
-selected-for-further-study, not-selected and not-recorded. Verification methods
-are native-runtime and retained-measurements; outcomes are scoped-checks-passed,
-partial, mixed-results and not-adopted.
+Links (`id`, `relation`, `from`, `to`, `scope`, `evidence`):
 
-Links have `id`, `relation`, `from`, `to`, `scope` and `evidence`.
+| Relation | From → To | Relation | From → To |
+|---|---|---|---|
+| `investigates` | investigation → comparison | `documents` | issue → repair |
+| `confirms` | investigation → issue | `measures` | verification → comparison |
+| `addresses` | candidate → issue | `derived_from` | measurement → comparison |
+| `verifies` | verification → candidate | `includes` | case → member record |
+| `uses_workload` | verification → workload | | |
 
-| Relation | From → To |
-|---|---|
-| investigates | investigation → comparison |
-| confirms | investigation → issue |
-| addresses | candidate → issue |
-| verifies | verification → candidate |
-| uses_workload | verification → workload |
-| documents | issue → repair |
-| measures | verification → comparison |
-| derived_from | measurement → comparison |
-| includes | case → member record |
-
-A case contains its associated issue, solutions and verification workloads.
-Multiple solutions can address one issue. Each verification links to a candidate
-and an original workload. Validation checks endpoint types, required members,
-duplicate links and evidence hashes.
-
-Evidence items use `{file, sha256}` relative to the site. Structured sources use
-`{file, sha256, pointer}` for frozen JSON evidence, or `{kind, id, pointer}` for an
-existing comparison, repair or measurement. Pointers follow RFC 6901. Acceptance
-references name an `acceptance` or `numerical_acceptance` field.
-
-`case_bundle(id)` returns members and links. `verification_bundle(id)` returns
-the verification and its resolved sources. `resolve_source(source)` reads the
-referenced value. `index()`, `get()` and `related()` expose typed identities and
-declared links. `find_cases()` and `find_comparisons()` retain exact historical
-label matching; target-facing retrieval uses `search()`.
+- **Evidence & pointers**: Evidence items use `{file, sha256}` relative to site; structured sources use `{file, sha256, pointer}` or `{kind, id, pointer}` (RFC 6901; acceptance refs point to `acceptance` or `numerical_acceptance`). Validation checks endpoint types, required members, duplicate links, and hashes.
+- **Python API**: `case_bundle(id)`, `verification_bundle(id)`, `resolve_source(source)`, `index()`, `get()`, `related()`, `search()` (target-facing); `find_cases()` / `find_comparisons()` retain exact historical label matching.
 
 ## Add or update a record
 
-Write a short description and place the environment, measurements and evidence
-in their structured fields. Link an issue to its observations, each solution to
-the issue, and each verification to its solution and workload. Preserve original
-IDs, values and evidence when adding a follow-up. Update public wording through
-content metadata.
+Put measurements/configs in structured fields, link issue → observations, solution → issue, and verification → solution + workload. Preserve original IDs, values, and evidence on follow-ups; edit public text via `content` metadata only.
 
 ```sh
 python -B -m scripts export-search --refresh --site "$SITE"
@@ -227,9 +115,4 @@ python -B -m community.records validate --site "$SITE"
 # Then dry-run and promote with community.catalog_store as an authorized operator.
 ```
 
-See the [submission writing guide](../../skills/precision-compare/references/community-records.md)
-for Agent-authored summaries and the [publication policy](../../docs/publication.md)
-for repository scope. The [association ledger](https://numericbridge.com/evidence/community-record-associations-20261117.json)
-retain the historical mapping. The [H200 naming correction](https://numericbridge.com/evidence/hardware-name-correction-H200-20261117.json)
-and [token-mean clarification](https://numericbridge.com/evidence/token-mean-scope-clarification-20261117.md)
-record the existing corrections.
+References: [submission writing guide](../../skills/precision-compare/references/community-records.md) · [publication policy](../../docs/publication.md) · [association ledger](https://numericbridge.com/evidence/community-record-associations-20261117.json) · [H200 naming correction](https://numericbridge.com/evidence/hardware-name-correction-H200-20261117.json) · [token-mean clarification](https://numericbridge.com/evidence/token-mean-scope-clarification-20261117.md)

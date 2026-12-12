@@ -1,57 +1,31 @@
 # Public repository scope
 
-The workflow repository contains reusable code, schemas and current guides.
-Developer regression suites remain local in the Git-ignored `tests/` directory.
-The separate [site repository](https://github.com/FreedomIntelligence/NumericBridge-site)
-contains frontend code only. Approved records, evidence, reports and figures
-live in the [server-owned catalog](community-storage.md), not in the workflow,
-site, or private workbench repositories. `.github/` contains GitHub configuration.
-A result identifies hardware, model, software revisions, settings, measured scope,
-metrics, limitations and reproducibility or immutable evidence references.
-Completion and numerical acceptance have separate fields.
+This repository owns reusable workflow code, schemas, and active guides—**not** catalog data or private experiments:
 
-For public record fields and wording, use the
-[record format](../community/records/README.md) and
-[writing guide](../skills/precision-compare/references/community-records.md).
+| Surface | Owns |
+|---|---|
+| `NumericBridge` (this repo) | Skills, tools, schemas, minimal reproducers, validators, active guides, `.github/` CI config |
+| [NumericBridge-site](https://github.com/FreedomIntelligence/NumericBridge-site) | Public frontend code only |
+| [Server-owned catalog](community-storage.md) | Approved records, evidence, reports, and SVG figures |
+| Local Git-ignored `tests/` & `research/` | Developer regression suites, browser tests, optional RSI runners/traces |
 
-Community contributors send anonymized results to the
-[private intake](../community/README.md#mcp-contribution). Maintainers review
-the receipt, select records for publication and handle any upstream submission.
-Typed submissions keep full patches and generated upstream PR drafts in the
-private inbox. The public catalog only materializes the reviewed public
-additions; do not copy maintainer-only attachments or reference them from
-public records.
+Every published result must record hardware, model, software revisions, settings, measured scope, metrics, limitations, and immutable evidence references—with run completion and numerical acceptance kept separate. See [record format](../community/records/README.md) and [writing guide](../skills/precision-compare/references/community-records.md).
+
+Contributors send anonymized drafts only to [private intake](../community/README.md#mcp-contribution). Maintainers review receipts, select records for publication, and handle upstream submissions. Typed submissions keep full diffs and PR drafts in the private inbox; the public catalog materializes only reviewed public additions (never copy or link maintainer-only attachments into public records).
 
 ## Publish on the appropriate surface
 
-- Framework and skill code, minimum reproducers, patches and workflow validators.
-- Current architecture, usage and maintenance guides.
-- Publish reviewed reports, scoped metrics, SVG figures, records and referenced
-  evidence from an approved server catalog generation. Include relevant failures
-  and unresolved gaps. A later result does not rewrite a historical observation.
+- Workflow/skill code, minimal reproducers, verified patches, validators, and current architecture/usage/maintenance guides.
+- Reviewed reports, scoped metrics, SVG figures, records, and immutable evidence in an approved server catalog generation—including failures and unresolved gaps (newer results never rewrite historical observations).
 
 ## Keep local
 
-- Developer regression and browser test suites in `tests/`; retain permanent cases locally.
-- Optional RSI runner source in `research/`, its experiment state, candidates and full traces.
-  Public dashboard snapshots may remain when they contain reviewed summaries only.
+- Developer regression/browser suites (`tests/`), permanent local cases, and optional RSI runner source/state/traces (`research/`; public dashboard snapshots are allowed only when containing reviewed summaries).
+- Unreviewed inbox receipts, raw execution logs, handoffs, completed one-off plans, and exploratory candidates.
+- Raw tensors, checkpoints, full responses, traces, historical delivery ZIPs, and duplicate PNG/PDF copies when the public SVG + canonical JSON already carry the result.
 
-- Unreviewed inbox receipts, execution logs, handoffs, completed one-off plans and exploratory candidates.
-- Raw tensors, checkpoints, full responses, traces and historical delivery ZIPs.
-- Duplicate metric snapshots and generated PNG/PDF copies when the public SVG
-  and its underlying final measurements already provide the same result.
+## Retention and cleanup rules
 
-Use one canonical metrics file per published result. Reports link to it instead
-of copying the same JSON into each report directory. Keep aggregate CSV exports
-when they are a documented user interface. Public snapshots are retained when
-pages or immutable source references consume them; file size alone does not
-make a source redundant.
-
-Before removing a file, inspect code, page and record references; retain a local
-byte-verified backup and verify the replacement source. Do not drop numerical
-coverage, failure states or caveats while shortening the presentation. Validate
-links, public history and the affected tools after cleanup. Private cases retain
-full experiment evidence; preserve local regression coverage when changing a dependency.
-
-Cleanup changes the current branch only. Previously committed material remains
-in Git history; this policy does not authorize rewriting published history.
+- **Single canonical metrics file**: Reports link to it rather than copying JSON per report directory. Retain aggregate CSVs where documented as an interface, and retain any public snapshot referenced by live pages or immutable provenance (file size alone never makes a source redundant).
+- **Before deleting**: Inspect all code, page, and record references; keep a byte-verified local backup; verify the replacement source; preserve numerical coverage, failure states, caveats, and local regression tests; re-run link, history, and tool validators.
+- **Immutable history**: Cleanup modifies only the active branch—never rewrite published Git history.

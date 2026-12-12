@@ -1,45 +1,42 @@
 # Unified NumericBridge Upstream PR Format
 
-All upstream pull requests filed from NumericBridge diagnoses—whether drafted by agents for maintainer review or filed publicly against upstream repositories—follow this single specification.
+Single specification for all upstream pull requests drafted from NumericBridge diagnoses (agent inbox drafts and maintainer-filed public PRs).
 
 ## 1. Target Repository & Branch Rules
 
-- **Official upstream repository only**: Target the canonical upstream library/framework repository (`owner/repo`). Never target `FreedomIntelligence/NumericBridge`, `FreedomIntelligence/NumericBridge-admin`, `FreedomIntelligence/NumericBridge-site`, or a personal fork.
-- **Real maintained branch only**: Target `main` (or an active maintained official release branch with `ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). Never target a Git version tag (e.g., `v0.15.0`, `0.7.5`), never invent a branch name (e.g., `community-0.7.5-backport`), and never target a frozen historical branch. When a defect is already fixed on upstream `main` and no active maintained release branch exists, default to `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` (no `PatchCandidate` / PR draft) so community users still get the upgrade path without unmergeable backport drafts.
-- **No duplicate or cross-linked PRs**: Before filing publicly, verify the defect is still present on the latest target branch and check open upstream PRs for merged/overlapping work. Never add `Related: #<other-pr>` cross-links to unrelated PRs; link only our own paired tracking Issue via `Fixes #<issue>`.
+- **Official upstream repo only**: Target the canonical library/framework (`owner/repo`). **Never** target `FreedomIntelligence/NumericBridge`, `NumericBridge-admin`, `NumericBridge-site`, or a personal fork.
+- **Real maintained branch only**: Target `main` or an active maintained release branch (`ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). **Never** target a Git tag (e.g. `v0.15.0`, `0.7.5`), invented branch (`community-*-backport`), or frozen branch. If already fixed on `main` with no maintained release branch, emit `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` (no `PatchCandidate` / PR draft).
+- **Clean linking**: Before filing publicly, confirm the bug still exists on target HEAD and is not already merged. Link only our own tracking Issue via `Fixes #<issue>`—never add `Related: #<other-pr>` cross-links to unrelated PRs.
 
 ## 2. Maintainer-Side Upstream Filing Policy (Anti-Sniping & Paced)
 
-Runners/contributors only submit confirmed patch drafts to the NumericBridge inbox; **community maintainers** make all upstream filing decisions during backend review (also surfaced by `tools/pr_draft.py:classify_filing_policy` and the admin inbox):
+Contributors submit confirmed patch drafts only to the NumericBridge inbox; **maintainers** own all public filing decisions (surfaced by `tools/pr_draft.py:classify_filing_policy` and the admin inbox):
 
-1. **Approval-gated repositories only** (repositories with a hard bot/maintainer gate requiring Issue triage approval before a PR can stay open, e.g. `huggingface/peft`):
-   - **Open one concise Bug Issue first** matching `.github/ISSUE_TEMPLATE*` — include **symptoms, minimal reproducer, and expected behavior ONLY** (**do not leak the exact line-by-line code patch in the Issue** to avoid third-party PR sniping).
-   - State explicitly that the issue author already has a tested fix & regression tests ready to open once triaged/assigned, then open the PR (`Fixes #<issue>`) immediately upon approval.
-2. **All other upstream repositories** (including `huggingface/transformers`, `vllm-project/vllm`, `vllm-project/vllm-ascend`, `modelscope/ms-swift`, `THUDM/slime`, `axolotl-ai-cloud/axolotl`, `hiyouga/LlamaFactory`, `OpenRLHF/OpenRLHF`, `huggingface/accelerate`, `flashinfer-ai/flashinfer`, etc.):
-   - **Submit Issue + PR as an immediate pair** (open the concise Bug Issue and immediately open the paired PR citing `Fixes #<issue>` in the same session so there is no unguarded window for PR sniping).
-   - **Pace submissions**: stagger submissions to the same repository over time (e.g., hours or days apart); never burst-submit multiple PRs to the same repository at once.
-3. **New public API / Config-switch changes (maintainer triage)**:
-   - During inbox review, **default to Case Library only**: publish the verified workaround/recommended configuration in NumericBridge without opening an unsolicited upstream PR.
-   - Only if upstream adoption is clearly needed, open an RFC / Feature Issue first to align with maintainers before submitting code.
+| Case | Maintainer policy |
+|---|---|
+| **Approval-gated repos** (hard bot/maintainer gate requiring Issue triage approval before PR, e.g. `huggingface/peft`) | Open one concise Bug Issue first matching `.github/ISSUE_TEMPLATE*` with **symptoms, minimal reproducer, and expected behavior only** (never leak the line-by-line patch in the Issue to prevent PR sniping). Note that a tested fix + regression tests are ready, then open the PR (`Fixes #<issue>`) immediately upon approval. |
+| **All other upstream repos** (`transformers`, `vllm`, `vllm-ascend`, `ms-swift`, `slime`, `axolotl`, `LlamaFactory`, `OpenRLHF`, `accelerate`, `flashinfer`, etc.) | Submit **Issue + PR as an immediate pair** in the same session (`Fixes #<issue>`) to close the sniping window. Pace submissions to the same repo over time (hours/days apart)—never burst-submit multiple PRs to one repo at once. |
+| **New public API / config-switch changes** | Default to **Case Library only** (publish verified workaround/recommended config without an unsolicited PR). Only open an RFC/Feature Issue first if upstream adoption is clearly warranted. |
 
 ## 3. Two-Stage Body Convention
 
 ### Stage A — NumericBridge Inbox Draft (`review_evidence`)
-When an agent submits via `prepare_contribution` without a local upstream clone (`format_status="unverified_default"`), the tool renders a 4-section draft (`Problem` / `Change` / `Validation` / `Patch`) with the canonical branding footer and binds exact `target_commit`, `tested_commit`, `patch_sha256`, and `tested_patch_sha256` metadata in `candidate_version` for maintainer verification.
+
+When `prepare_contribution` runs without a local upstream clone (`format_status="unverified_default"`), it renders a 4-section draft (`Problem` / `Change` / `Validation` / `Patch`) with the canonical footer and binds `target_commit`, `tested_commit`, `patch_sha256`, and `tested_patch_sha256` in `candidate_version` for maintainer verification.
 
 ### Stage B — Public Upstream GitHub PR
-Before opening a public PR against an upstream repository:
-1. **Follow the official upstream PR template when present**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`strict_pr.py` / `pr_draft.py inspect --repo`). Match headings, title prefix conventions (e.g. `[Bugfix]`, `fix(scope):`), style/lint rules, DCO (`Signed-off-by` when required), and checklist items (only check items actually completed; never forge human attestations).
-2. **Use the concise 3-section format when no upstream template exists**:
-   - `## Problem` — concise trigger, expected vs. observed behavior, and relevant upstream context/links.
+
+1. **Follow the upstream template**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`strict_pr.py` / `pr_draft.py inspect --repo`). Match headings, title prefixes (`[Bugfix]`, `fix(scope):`), lint/style rules, DCO (`Signed-off-by` when required), and checklists (check only completed items; never forge attestations).
+2. **Fallback 3-section layout (when no template exists)**:
+   - `## Problem` — concise trigger, expected vs. observed behavior, and relevant context.
    - `## Change` — bullet summary of the minimal fix and added tests.
-   - `## Validation` — exact commands run, Python/framework/hardware environment, measured before/after results, and honest scope limits (never claim "all tests passed" when only a subset ran).
-   - **Omit internal NumericBridge metadata** (`Attached diff SHA-256`, `Native on target: Pending`, internal `## Patch` blocks): GitHub displays the diff directly.
-3. **Minimal regression test gate**: Include a clean, minimal unit or regression test whenever feasible, following the target repository's test layout and formatting (`compileall`, `pytest`, `black`/`isort`/`ruff`).
+   - `## Validation` — exact commands, environment, measured before/after metrics, and honest scope limits (never claim "all tests passed" for a subset).
+   - **Strip internal inbox metadata** (`Attached diff SHA-256`, `Native on target: Pending`, `## Patch` blocks): GitHub displays the diff natively.
+3. **Minimal regression test**: Include a clean unit/regression test matching the repo's layout and linters (`compileall`, `pytest`, `black`/`isort`/`ruff`).
 
 ## 4. Canonical Community Branding Footer (Plan B)
 
-Every NumericBridge PR draft and public upstream PR ends with the unified **NumericBridge Community** footer (rendered automatically by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py`):
+Every NumericBridge PR draft and public upstream PR ends with the unified footer (auto-rendered by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py`):
 
 ```html
 ---
