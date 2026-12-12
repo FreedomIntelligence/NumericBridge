@@ -169,6 +169,38 @@ class EfficiencyUpgradesTests(unittest.TestCase):
         self.assertTrue(any('AssertionError' in e for e in digest['error_highlights']))
         self.assertEqual(len(digest['tail_lines']), 5)
 
+    def test_environment_receipt_parity_output_and_runtime_probe_distributions(self):
+        from tools.environment_receipt import collect_environment, collect_parity_bundle, main as env_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rec_a = root / 'env-a.json'
+            par_a = root / 'parity-a.json'
+            sha = 'a' * 64
+            env_main([
+                '--backend', 'cpu', '--framework', 'pip', '--no-plugin', '--bare-metal',
+                '--include-source-state', '--parity-output', str(par_a),
+                '--checkpoint-sha256', sha, '--output', str(rec_a),
+            ])
+            strict_doc = json.loads(rec_a.read_text(encoding='utf-8'))
+            parity_doc = json.loads(par_a.read_text(encoding='utf-8'))
+            self.assertNotIn('libraries', strict_doc)
+            self.assertEqual(parity_doc['kind'], 'environment-parity-input')
+            self.assertEqual(parity_doc['checkpoint_sha256'], sha)
+            self.assertIn('libraries', parity_doc)
+
+            # check_parity also reads runtime_probe.py `distributions` format
+            probe_a = dict(backend='cuda', framework=dict(status='observed', name='vllm', value='0.18.0'),
+                           distributions=dict(transformers=dict(version='5.3.0')))
+            probe_b = dict(backend='cann', framework=dict(status='observed', name='vllm', value='0.18.0'),
+                           distributions=dict(transformers=dict(version='4.57.0')))
+            res = check_parity(probe_a, probe_b)
+            self.assertEqual(res['status'], 'mismatch')
+            self.assertEqual([m['library'] for m in res['mismatches']], ['transformers'])
+            # Helper API also validates receipt and builds bundle
+            b = collect_parity_bundle(collect_environment('cpu', 'pip', no_plugin=True, bare_metal=True))
+            self.assertEqual(b['kind'], 'environment-parity-input')
+
 
 if __name__ == '__main__':
     unittest.main()

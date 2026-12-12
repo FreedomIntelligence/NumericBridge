@@ -11,7 +11,7 @@ description: Establish reproducible native execution for the requested model, fr
 2. **Verify pinned artifacts**: Check required weights/files on every host that needs them. On Hugging Face connectivity failure (when download is authorized), use the [mirror / ModelScope fallback](references/public-model-download.md) and verify all files against the official pinned revision.
 3. **Adapt cleanly**: If native support is missing, start from the pinned revision's support notes and nearest native example. Preserve native operators, dtype identity, and state transitions; log any checkpoint/layout conversion.
 4. **Diagnose launch hazards on demand**: Run [preflight_env.py](../precision-compare/scripts/preflight_env.py) with the launch interpreter when dependency or launcher issues are suspected.
-5. **Check parity before capture**: For A/B runs, run `python -B -m tools.check_env_parity` (from checkout root or installed `precision-compare/scripts/`) across both sides' parity JSONs (`framework`, `torch`, `libraries`, `source_state`, `checkpoint_sha256`). For single-accelerator vs. CPU, run `python -B -m tools.cpu_reference plan` first and never port serving engines (`vLLM`, `vLLM-Ascend`, `SGLang`, `TRT-LLM`, `MindIE-LLM`) to CPU.
+5. **Check parity before capture**: For A/B runs, run `environment_receipt.py --include-source-state --parity-output parity-SIDE.json` per side and `python -B -m tools.check_env_parity` (from checkout root or installed `precision-compare/scripts/`). For single-accelerator vs. CPU, run `python -B -m tools.cpu_reference plan` first and never port serving engines (`vLLM`, `vLLM-Ascend`, `SGLang`, `TRT-LLM`, `MindIE-LLM`) to CPU.
 
 ## Native preflight
 

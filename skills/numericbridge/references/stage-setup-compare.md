@@ -14,7 +14,7 @@ python -B -m tools.bootstrap_case --case-dir CASE --model MODEL --framework FW \
   --task inference --sides A,B --dtype bf16
 ```
 
-*(For diffusion/video pass `--task inference --profile nb-diffusion-v1`; for single-side card-vs-CPU pass `--mode cpu-ref --sides A --cpu-dtype fp64|fp32`.)*
+*(For diffusion/video pass `--task diffusion` or `--task inference --profile nb-diffusion-v1`; for single-side card-vs-CPU pass `--mode cpu-ref --sides A --cpu-dtype fp64|fp32`.)*
 
 Pass `--output FILE` to NumericBridge CLI tools that support it so full JSON stays on disk
 and stdout stays a compact one-line summary.
@@ -34,7 +34,7 @@ Methods: [framework adaptation](../../framework-adapt/SKILL.md), [pinned public 
 - Model, workspace, and output paths, runtime, and launch commands are environment-stage outputs, not required handoff inputs. Reuse matching caches, modules, and images in an isolated case directory without editing shared environments.
 - On Hugging Face connectivity failure (when public download is authorized), try `https://hf-mirror.com` (exact pinned revision) or ModelScope (verified mapped snapshot) and verify all required files against the official pinned manifest before loading.
 - For `vLLM` on 910C or B200, use `tools/native_vllm.py` and bind a node-local scratch directory for compiler temp/cache and IPC (never a shared filesystem).
-- **Mandatory cross-side parity check before capture**: write a strict `environment_receipt.py --include-source-state` receipt per side, plus a side parity JSON containing `framework`, `torch`, `libraries`, `source_state`, and `checkpoint_sha256`, and run `python -B -m tools.check_env_parity --side-a env-a.json --side-b env-b.json --output parity.json`. Catch library version skew (`transformers`, `peft`, `accelerate`, `torch`, etc.), dirty checkouts, or checkpoint SHA mismatches before burning accelerator time.
+- **Mandatory cross-side parity check before capture**: run `environment_receipt.py --include-source-state --parity-output parity-a.json [--checkpoint-sha256 SHA]` per side (emits both the strict receipt and the core-library parity bundle in one pass; `check_env_parity.py` also accepts `runtime_probe.py` `distributions`), then run `python -B -m tools.check_env_parity --side-a parity-a.json --side-b parity-b.json --output parity.json`. Catch library version skew (`transformers`, `peft`, `accelerate`, `torch`, etc.), dirty checkouts, or checkpoint SHA mismatches before burning accelerator time.
 - **Single-side accelerator vs. CPU (`card-cpu` / `--mode cpu-ref`)**: run `python -B -m tools.cpu_reference plan` first to choose `cpu-fp64` vs `cpu-fp32` safely within host RAM. Do **not** compile or port accelerator-only serving engines (`vLLM`, `vLLM-Ascend`, `SGLang`, `TensorRT-LLM`, `MindIE-LLM`) to CPU; run native PyTorch/Transformers/Diffusers eager CPU on identical weights and inputs and record the intentional backend difference.
 
 ## Run the comparison

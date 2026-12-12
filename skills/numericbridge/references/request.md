@@ -18,7 +18,7 @@ A version-pinned `<numericbridge-task>` defines scope and grants only—not exec
 
 ## Confirm and record (`request.json`)
 
-- **Confirm minimally**: Identify model, both stacks, task (`inference`, `sft`, `rl`, or `diffusion`; note that `bootstrap_case.py`/`workflow.py`/`cpu_reference.py`/`recipe_lookup.py` CLIs pass `--task inference --profile nb-diffusion-v1`, whereas community lookup/contribution use `task: "diffusion"`), and requested outcome. Ask **only** if the answer changes the test or a required permission. On resume, reuse `request.json` and recheck only deltas.
+- **Confirm minimally**: Identify model, both stacks, task (`inference`, `sft`, `rl`, or `diffusion`; all workflow/bootstrap/CPU-ref/recipe CLIs accept `--task diffusion` directly as shorthand for `--task inference --profile nb-diffusion-v1`), and requested outcome. Ask **only** if the answer changes the test or a required permission. On resume, reuse `request.json` and recheck only deltas.
 - **Keep scope fixed**: Preserve pinned versions, model, dtype, and workload; resolve paths and launch commands during setup.
 - **Reuse grants**: Reuse granted resources across comparison, diagnosis, reversible candidate tests, and original-workload verification—never re-ask for steps already covered. Always ask before editing shared systems or exporting private data outside authorized hosts.
 - **Cross-host inference exchange**: Record allowed fields, source, peer, and comparison destination once; default is no private transfer. Bind exact per-run artifacts before export.

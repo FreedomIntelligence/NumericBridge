@@ -42,17 +42,20 @@ def _load_index(recipes_dir=RECIPES_DIR):
 
 
 def lookup_recipe(*, hardware, task, framework, recipes_dir=RECIPES_DIR):
-    if task not in ('inference', 'sft', 'rl'):
-        raise ValueError('task must be inference|sft|rl')
+    if task not in ('inference', 'sft', 'rl', 'diffusion'):
+        raise ValueError('task must be inference|sft|rl|diffusion')
+    query_task = 'inference' if task == 'diffusion' else task
     hw_fam = hardware_family(hardware)
     fw_key = _norm(framework)
     doc = _load_index(recipes_dir)
     exact, fallback = [], []
     for recipe in doc.get('recipes', []):
-        task_ok = task in recipe.get('tasks', [])
+        task_ok = query_task in recipe.get('tasks', [])
         hw_ok = hw_fam in recipe.get('hardware_families', [])
         fw_ok = fw_key in {_norm(x) for x in recipe.get('frameworks', [])}
         entry = dict(recipe, doc_path=str((Path(recipes_dir) / recipe['doc']).resolve()))
+        if task == 'diffusion' and recipe.get('profile') != 'nb-diffusion-v1':
+            continue
         if task_ok and hw_ok and fw_ok:
             exact.append(entry)
         elif task_ok and (fw_ok or hw_ok):
@@ -71,7 +74,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.partition('\n\nCLI:')[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--hardware', required=True)
-    parser.add_argument('--task', required=True, choices=('inference', 'sft', 'rl'))
+    parser.add_argument('--task', required=True, choices=('inference', 'sft', 'rl', 'diffusion'))
     parser.add_argument('--framework', required=True)
     parser.add_argument('--output', help='write full recipe lookup JSON to this new path and print a compact summary')
     args = parser.parse_args(argv)

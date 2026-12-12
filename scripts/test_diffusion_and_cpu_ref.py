@@ -125,6 +125,28 @@ class DiffusionAcceptanceTests(unittest.TestCase):
         self.assertIn('--profile', acc_argv)
         self.assertEqual(acc_argv[acc_argv.index('--profile') + 1], 'nb-diffusion-v1')
 
+    def test_task_diffusion_sugar_works_across_workflow_bootstrap_cpu_ref_and_recipe(self):
+        from tools.bootstrap_case import bootstrap_case
+
+        plan = init_plan('diffusion', ['ascend-910c', 'nvidia-h200'], dtype='bf16')
+        self.assertEqual(plan['workload']['task'], 'inference')
+        self.assertEqual(plan['workload']['profile'], 'nb-diffusion-v1')
+
+        cpu_plan = plan_cpu_reference(framework='Diffusers', task='diffusion',
+                                      param_count=2_000_000_000, host_ram_bytes=64 * (1024 ** 3))
+        self.assertEqual(cpu_plan['profile'], 'nb-diffusion-v1')
+        self.assertEqual(cpu_plan['task'], 'inference')
+
+        rec = lookup_recipe(hardware='Ascend 910C', task='diffusion', framework='Diffusers')
+        self.assertTrue(rec['matched'])
+        self.assertEqual([r['id'] for r in rec['recipes']], ['diffusion-generation-all'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = bootstrap_case(Path(tmp) / 'diff', model='MiniMax-H3', framework='Diffusers',
+                                 task='diffusion', sides=['ascend-910c', 'nvidia-h200'], dtype='bf16')
+            self.assertEqual(res['profile'], 'nb-diffusion-v1')
+            self.assertTrue((Path(tmp) / 'diff' / 'contracts' / 'diffusion-step.json').is_file())
+
 
 class CpuReferencePlannerTests(unittest.TestCase):
     def test_vllm_avoids_cpu_port_and_auto_selects_fp32_when_fp64_exceeds_ram(self):

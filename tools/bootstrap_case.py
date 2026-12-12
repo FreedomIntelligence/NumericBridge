@@ -78,6 +78,8 @@ def bootstrap_case(case_dir, *, model, framework, task='inference', sides,
                    model_source=None, limits=None, custom_requirements=None,
                    param_count=None, checkpoint_bytes=None, host_ram_bytes=None):
     """Initialize a complete case workspace in one command."""
+    if task == 'diffusion':
+        task, profile = 'inference', 'nb-diffusion-v1'
     root = Path(case_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     for sub in ('inputs', 'contracts', 'environments', 'result'):
@@ -171,7 +173,7 @@ def main(argv=None):
     parser.add_argument('--case-dir', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--framework', required=True)
-    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl'))
+    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion'))
     parser.add_argument('--sides', required=True, help='A,B for paired or A for cpu-ref/cpu-fp64')
     parser.add_argument('--dtype', default='bf16', choices=('bf16', 'fp16', 'fp32'))
     parser.add_argument('--mode', default='paired', choices=('paired', 'cpu-fp64', 'cpu-ref'))

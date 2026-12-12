@@ -713,10 +713,12 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     Each comparison contract declares that side with the original side's ranks and
     per-side conditions.
     """
-    _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl')
+    if task == 'diffusion':
+        task, profile = 'inference', 'nb-diffusion-v1'
+    _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl|diffusion')
     _require(mode in ('paired', 'cpu-fp64', 'cpu-ref'), 'mode must be paired|cpu-fp64|cpu-ref')
     _require(profile in ('nb-default-v1', 'nb-diffusion-v1'), 'profile must be nb-default-v1|nb-diffusion-v1')
-    _require(profile != 'nb-diffusion-v1' or task == 'inference', 'nb-diffusion-v1 requires task=inference')
+    _require(profile != 'nb-diffusion-v1' or task == 'inference', 'nb-diffusion-v1 requires task=inference or task=diffusion')
     _require(cpu_dtype in ('fp64', 'fp32'), 'cpu_dtype must be fp64|fp32')
     _require(dtype is None or dtype in ('bf16', 'fp16', 'fp32'), 'formal acceptance dtype must be bf16|fp16|fp32')
     sides = list(sides)

@@ -9,7 +9,7 @@ Start from the confirmed workload, reference, observation points, and existing e
 
 ## Collect
 
-1. **Look up the standard recipe**: Run `python -B -m tools.recipe_lookup --hardware HW --task inference|sft|rl --framework FW --output recipe.json` from the checkout root or installed `precision-compare/scripts/` (diffusion uses `--task inference`; backed by [recipes/index.json](references/recipes/index.json)):
+1. **Look up the standard recipe**: Run `python -B -m tools.recipe_lookup --hardware HW --task inference|sft|rl|diffusion --framework FW --output recipe.json` from the checkout root or installed `precision-compare/scripts/` (backed by [recipes/index.json](references/recipes/index.json)):
    - [vLLM / serving engines](references/recipes/vllm-inference.md) (NVIDIA, Ascend 910C, and CPU redirect → PyTorch eager CPU)
    - [Transformers / PyTorch](references/recipes/transformers-inference-sft.md) (NVIDIA, Ascend 910C, CPU FP64/FP32)
    - [SFT & RL trainers](references/recipes/sft-trainers.md) (LlamaFactory, Axolotl, ms-swift, TRL, OpenRLHF, Slime, VeRL, MindSpeed)

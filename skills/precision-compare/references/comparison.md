@@ -73,7 +73,7 @@ Execution, resource identity, and evidence transport live in shared `tools/` (th
   ```sh
   python scripts/evidence_bundle.py fetch fetch.json NEW_SIDE_DIRECTORY
   ```
-- **Workflow plans (`workflow.py`)**: Initialize via `workflow.py init --task inference|sft|rl [--profile nb-default-v1|nb-diffusion-v1] --sides A,B --output plan.json` (diffusion uses `--task inference --profile nb-diffusion-v1`; or run `python -B -m tools.bootstrap_case` from checkout root), then execute concurrently:
+- **Workflow plans (`workflow.py`)**: Initialize via `workflow.py init --task inference|sft|rl|diffusion [--profile nb-default-v1|nb-diffusion-v1] --sides A,B --output plan.json` (`--task diffusion` automatically selects `nb-diffusion-v1`; or run `python -B -m tools.bootstrap_case` from checkout root), then execute concurrently:
   ```sh
   python scripts/workflow.py run --plan task.json --workspace work [--jobs 2]
   python scripts/workflow.py status --plan task.json --workspace work

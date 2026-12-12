@@ -118,8 +118,10 @@ def _choose_backend(framework, profile):
 def plan_cpu_reference(*, framework=None, task='inference', param_count=None,
                        checkpoint_bytes=None, host_ram_bytes=None,
                        requested_dtype='auto', profile='nb-default-v1', threads=None):
+    if task == 'diffusion':
+        task, profile = 'inference', 'nb-diffusion-v1'
     if task not in ('inference', 'sft', 'rl'):
-        raise ValueError('task must be inference|sft|rl')
+        raise ValueError('task must be inference|sft|rl|diffusion')
     if requested_dtype not in ('auto', 'fp64', 'fp32'):
         raise ValueError('requested_dtype must be auto|fp64|fp32')
     if profile not in ('nb-default-v1', 'nb-diffusion-v1'):
@@ -232,7 +234,7 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('plan',))
     parser.add_argument('--framework', help='accelerator-side framework (e.g. vLLM, Transformers, Diffusers)')
-    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl'))
+    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion'))
     parser.add_argument('--profile', default='nb-default-v1', choices=('nb-default-v1', 'nb-diffusion-v1'))
     parser.add_argument('--param-count', type=int, help='approximate model parameter count')
     parser.add_argument('--checkpoint-bytes', type=int, help='total checkpoint weight size in bytes (BF16/FP16)')

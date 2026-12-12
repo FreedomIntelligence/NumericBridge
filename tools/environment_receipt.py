@@ -25,6 +25,12 @@ _VALUE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+!:/@-]{0,239}')
 _HARDWARE_VALUE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,79}')
 _HARDWARE_FORBIDDEN = re.compile(r'(?:\bpci\b|\bmib\b|\bgib\b|\bclassification\b|\bdevice\s+sku\b|/|\\|\n|\r)', re.IGNORECASE)
 _COMMIT = re.compile(r'[0-9a-f]{40}')
+_SHA256 = re.compile(r'[0-9a-f]{64}')
+_PARITY_PACKAGES = (
+    'torch', 'transformers', 'peft', 'accelerate', 'trl', 'diffusers', 'vllm',
+    'sglang', 'axolotl', 'llamafactory', 'ms-swift', 'openrlhf', 'slime',
+    'verl', 'mindspeed', 'mindspeed-llm',
+)
 _UNKNOWNS = {'unknown', 'n/a', 'none', 'null', 'not-applicable', 'not-recorded'}
 _SOURCES = {'framework': {'installed-distribution', 'native-evidence'},
             'plugin': {'installed-distribution', 'native-evidence'},
@@ -292,6 +298,48 @@ def validate_receipt(receipt):
             _validate_source_state(item, key)
 
 
+def collect_parity_bundle(receipt, *, extra_packages=(), checkpoint_sha256=None):
+    """Build a check_env_parity.py input JSON from a validated strict receipt + installed core libraries."""
+    validate_receipt(receipt)
+    names = []
+    seen = set()
+    fw_name = (receipt.get('framework') or {}).get('name')
+    for candidate in (fw_name, *_PARITY_PACKAGES, *extra_packages):
+        if not candidate:
+            continue
+        key = str(candidate).strip()
+        norm = key.lower().replace('_', '-')
+        if norm in seen:
+            continue
+        seen.add(norm)
+        names.append(key)
+    libraries = {}
+    for name in names:
+        if not _COMPONENT.fullmatch(name):
+            raise ValueError(f'invalid extra package name: {name}')
+        try:
+            ver = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        if ver:
+            libraries[name] = ver
+    bundle = {
+        'kind': 'environment-parity-input',
+        'schema_version': 1,
+        'backend': receipt['backend'],
+        'framework': receipt['framework'],
+        'libraries': libraries,
+    }
+    if 'source_state' in receipt:
+        bundle['source_state'] = receipt['source_state']
+    if checkpoint_sha256 is not None:
+        digest = str(checkpoint_sha256).strip().lower()
+        if not _SHA256.fullmatch(digest):
+            raise ValueError('checkpoint_sha256 must be a 64-char lowercase hex SHA-256')
+        bundle['checkpoint_sha256'] = digest
+    return bundle
+
+
 def write_receipt(path, receipt):
     """Write a new receipt without replacing an earlier run's evidence."""
     validate_receipt(receipt)
@@ -313,11 +361,28 @@ def main(argv=None):
     parser.add_argument('--hardware', help='short canonical hardware platform label (e.g. "NVIDIA H200", "Ascend 910C")')
     parser.add_argument('--include-source-state', action='store_true',
                         help='record editable/git commit and dirty cleanliness for framework/plugin without paths')
+    parser.add_argument('--parity-output', type=Path,
+                        help='also write a check_env_parity.py input JSON with installed core libraries')
+    parser.add_argument('--extra-package', action='append', default=[],
+                        help='additional Python distribution name to include in --parity-output (repeatable)')
+    parser.add_argument('--checkpoint-sha256',
+                        help='64-char SHA-256 digest of pinned checkpoint to record in --parity-output')
     parser.add_argument('--output', required=True, type=Path)
     a = vars(parser.parse_args(argv))
     output = a.pop('output')
+    parity_output = a.pop('parity_output')
+    extra_packages = a.pop('extra_package')
+    checkpoint_sha256 = a.pop('checkpoint_sha256')
     try:
-        write_receipt(output, collect_environment(**a))
+        receipt = collect_environment(**a)
+        bundle = None
+        if parity_output is not None:
+            bundle = collect_parity_bundle(receipt, extra_packages=extra_packages,
+                                           checkpoint_sha256=checkpoint_sha256)
+        write_receipt(output, receipt)
+        if parity_output is not None:
+            with parity_output.open('x', encoding='utf-8') as stream:
+                stream.write(json.dumps(bundle, indent=2, allow_nan=False) + '\n')
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

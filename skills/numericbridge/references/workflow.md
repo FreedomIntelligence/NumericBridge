@@ -47,7 +47,7 @@ Methods: [framework adaptation](../../framework-adapt/SKILL.md) · Playbook: [st
 
 ```xml
 <stage id="environment">
-  <action>Prepare sides in parallel (--jobs 2) in isolated case dirs. Write strict environment_receipt.py --include-source-state per side, plus a side parity JSON (framework, torch, libraries, source_state, checkpoint_sha256) for python -B -m tools.check_env_parity before capture.</action>
+  <action>Prepare sides in parallel (--jobs 2) in isolated case dirs. Run environment_receipt.py --include-source-state --parity-output parity-SIDE.json per side and python -B -m tools.check_env_parity before capture.</action>
   <check when="single-side accelerator vs CPU">Run python -B -m tools.cpu_reference plan first; do not port accelerator-only serving engines (vLLM, vLLM-Ascend, SGLang, TRT-LLM, MindIE-LLM) to CPU.</check>
   <route to="comparison"/>
 </stage>

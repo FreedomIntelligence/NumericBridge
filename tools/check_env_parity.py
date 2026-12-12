@@ -64,6 +64,14 @@ def _extract_libs(receipt, extra_libs=None):
             for item in libs:
                 if isinstance(item, dict) and item.get('name') and item.get('version'):
                     out[_norm_lib(item['name'])] = str(item['version'])
+        # Also accept runtime_probe.py `distributions` mapping ({pkg: {version: ...} | str}).
+        dists = receipt.get('distributions')
+        if isinstance(dists, dict):
+            for k, v in dists.items():
+                if isinstance(v, dict) and v.get('version'):
+                    out[_norm_lib(k)] = str(v['version'])
+                elif isinstance(v, str) and v.strip():
+                    out[_norm_lib(k)] = v.strip()
     if isinstance(extra_libs, dict):
         for k, v in extra_libs.items():
             if v:
