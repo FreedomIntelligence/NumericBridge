@@ -17,7 +17,7 @@ Runners/contributors only submit confirmed patch drafts to the NumericBridge inb
    - State explicitly that the issue author already has a tested fix & regression tests ready to open once triaged/assigned, then open the PR (`Fixes #<issue>`) immediately upon approval.
 2. **All other upstream repositories** (including `huggingface/transformers`, `vllm-project/vllm`, `vllm-project/vllm-ascend`, `modelscope/ms-swift`, `THUDM/slime`, `axolotl-ai-cloud/axolotl`, `hiyouga/LlamaFactory`, `OpenRLHF/OpenRLHF`, `huggingface/accelerate`, `flashinfer-ai/flashinfer`, etc.):
    - **Submit Issue + PR as an immediate pair** (open the concise Bug Issue and immediately open the paired PR citing `Fixes #<issue>` in the same session so there is no unguarded window for PR sniping).
-   - **Pace submissions strictly**: keep at most **1 active submission per repository** at a time; never burst-submit multiple PRs to the same repository.
+   - **Pace submissions**: stagger submissions to the same repository over time (e.g., hours or days apart); never burst-submit multiple PRs to the same repository at once.
 3. **New public API / Config-switch changes (maintainer triage)**:
    - During inbox review, **default to Case Library only**: publish the verified workaround/recommended configuration in NumericBridge without opening an unsolicited upstream PR.
    - Only if upstream adoption is clearly needed, open an RFC / Feature Issue first to align with maintainers before submitting code.

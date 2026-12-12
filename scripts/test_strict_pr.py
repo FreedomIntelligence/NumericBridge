@@ -313,7 +313,7 @@ class StrictPRTests(unittest.TestCase):
         self.assertEqual(gated['tier'], 'issue_approval_required')
         self.assertTrue(gated['open_issue_first'])
         self.assertFalse(gated['pair_issue_and_pr'])
-        self.assertEqual(gated['max_concurrent_per_repo'], 1)
+        self.assertTrue(gated['avoid_burst_submit'])
 
         gated_flag = classify_filing_policy('owner/custom', requires_issue_approval=True)
         self.assertEqual(gated_flag['tier'], 'issue_approval_required')

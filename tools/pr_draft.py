@@ -117,7 +117,8 @@ def classify_filing_policy(repository, *, requires_issue_approval=False, require
       open 1 concise Bug Issue first without leaking the exact patch, claim ownership of the fix,
       and open the PR immediately once approved.
     - paired_issue_and_pr: all other upstream repos — open Bug Issue + PR as an immediate pair
-      (`Fixes #<issue>`) in the same session to avoid PR sniping, paced at <= 1 active PR per repo.
+      (`Fixes #<issue>`) in the same session to avoid PR sniping; stagger submissions over time
+      and avoid burst-submitting multiple PRs to the same repository at once.
     """
     slug = _normalize_repo_slug(repository)
     if introduces_public_api:
@@ -125,7 +126,7 @@ def classify_filing_policy(repository, *, requires_issue_approval=False, require
             'tier': 'rfc_or_case_library',
             'open_issue_first': True,
             'pair_issue_and_pr': False,
-            'max_concurrent_per_repo': 1,
+            'avoid_burst_submit': True,
             'repository': slug or None,
             'reason': 'New public API or Config-switch changes default to the Case Library (or an RFC Issue first).',
         }
@@ -137,7 +138,7 @@ def classify_filing_policy(repository, *, requires_issue_approval=False, require
             'tier': 'issue_approval_required',
             'open_issue_first': True,
             'pair_issue_and_pr': False,
-            'max_concurrent_per_repo': 1,
+            'avoid_burst_submit': True,
             'repository': slug or None,
             'reason': (f'{why}; open 1 concise repro-only Bug Issue (no patch spoiler), '
                        'state that a tested fix is ready, and open the PR once approved.'),
@@ -148,10 +149,10 @@ def classify_filing_policy(repository, *, requires_issue_approval=False, require
         'tier': 'paired_issue_and_pr',
         'open_issue_first': False,
         'pair_issue_and_pr': True,
-        'max_concurrent_per_repo': 1,
+        'avoid_burst_submit': True,
         'repository': slug or None,
         'reason': (f'{note}submit Bug Issue + PR as an immediate pair (Fixes #<issue>) to prevent '
-                   'PR sniping, paced at at most 1 active submission per repository.'),
+                   'PR sniping; stagger submissions and avoid burst-submitting multiple PRs at once.'),
     }
 
 
