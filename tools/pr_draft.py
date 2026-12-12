@@ -46,6 +46,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 DRAFT_CHECKS = ('applies_cleanly', 'repo_style_test', 'native_on_target', 'performance', 'template_body')
 DEFAULT_HEADINGS = ('Problem', 'Change', 'Validation', 'Patch')
@@ -302,8 +303,27 @@ def _normalize_attribution(value):
     raise ValueError('attribution mode must be anonymous, nickname, or github')
 
 
-def render_pr_footer(credit=None, *, escape_markdown=False):
-    """Render the unified NumericBridge Community branding footer (logo + name + badges)."""
+def render_pr_footer(credit=None, *, escape_markdown=False, case_id=None):
+    """Render the unified single-line plain-Markdown NumericBridge footer (no badges or images)."""
+    credit = credit or {}
+    name = credit.get('name', '') if credit.get('mode') in ('github', 'nickname') else ''
+    if escape_markdown and name:
+        name = name.replace('_', '\\_')
+    cleaned_case = str(case_id).strip() if case_id is not None else ''
+    if cleaned_case:
+        case_link = f'[Case {cleaned_case}]({NUMERICBRIDGE_CASES_URL}/{quote(cleaned_case, safe="")})'
+    else:
+        case_link = f'[Case Library]({NUMERICBRIDGE_CASES_URL})'
+    credit_suffix = f' · Discovered by {name}' if name else ''
+    return (
+        '---\n'
+        f'*Diagnosed and verified with [NumericBridge]({NUMERICBRIDGE_HOME_URL}) '
+        f'({case_link}){credit_suffix}.*'
+    )
+
+
+def render_legacy_branded_pr_footer(credit=None, *, escape_markdown=False):
+    """Historical HTML logo + badge footer retained only for verifying pre-rollout inbox receipts."""
     credit = credit or {}
     name = credit.get('name', '') if credit.get('mode') in ('github', 'nickname') else ''
     if escape_markdown and name:

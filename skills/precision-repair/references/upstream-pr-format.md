@@ -22,35 +22,62 @@ Contributors submit confirmed patch drafts only to the NumericBridge inbox; **ma
 
 ### Stage A — NumericBridge Inbox Draft (`review_evidence`)
 
-When `prepare_contribution` runs without a local upstream clone (`format_status="unverified_default"`), it renders a 4-section draft (`Problem` / `Change` / `Validation` / `Patch`) with the canonical footer and binds `target_commit`, `tested_commit`, `patch_sha256`, and `tested_patch_sha256` in `candidate_version` for maintainer verification.
+When `prepare_contribution` runs without a local upstream clone (`format_status="unverified_default"`), it renders a 4-section draft (`Problem` / `Change` / `Validation` / `Patch`) with the canonical single-line footer and binds `target_commit`, `tested_commit`, `patch_sha256`, and `tested_patch_sha256` in `candidate_version` for maintainer verification.
 
 ### Stage B — Public Upstream GitHub PR
 
-1. **Follow the upstream template**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`tools/strict_pr.py:inspect_template` / `pr_draft.py inspect --repo CLONE --ref TARGET_COMMIT [--repository OWNER/REPO]`). Match headings, title prefixes (`[Bugfix]`, `fix(scope):`), lint/style rules, DCO (`Signed-off-by` when required), and checklists (check only completed items; never forge attestations).
-2. **Fallback 3-section layout (when no template exists)**:
-   - `## Problem` — concise trigger, expected vs. observed behavior, and relevant context.
-   - `## Change` — bullet summary of the minimal fix and added tests.
-   - `## Validation` — exact commands, environment, measured before/after metrics, and honest scope limits (never claim "all tests passed" for a subset).
+1. **Outer frame follows the upstream template**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`tools/strict_pr.py:inspect_template` / `pr_draft.py inspect --repo CLONE --ref TARGET_COMMIT [--repository OWNER/REPO]`). Match official headings, title prefixes (`[Bugfix]`, `fix(scope):`), lint/style rules, DCO (`Signed-off-by` when required), word caps, and checklists (check only completed items; never forge attestations; drop unfilled optional placeholder sections).
+2. **Unified inner content structure** (used directly as the 3-section layout when no template exists, and mapped into corresponding headings when an official template exists):
+   ```markdown
+   Fixes #<issue>
+
+   ## Problem
+   <1-sentence summary of trigger and impact.>
+
+   - **Affected path:** `<file:symbol>` (`<hardware / framework / dtype>`)
+   - **Root cause:** <concise mechanism>
+   - **Reproducer:** `<minimal command or trigger>`
+
+   ## Change
+   - <minimal fix bullet>
+   - <added/updated regression test bullet>
+   - **Scope / non-goals:** <explicitly state untouched paths/dtypes/backends>
+
+   ## Validation
+   | Check | Before | After | Scope / Environment |
+   |---|---|---|---|
+   | <key precision or failure metric> | <baseline> | <patched> | `<hardware, framework, dtype>` |
+   | <unit / regression test> | <status> | `<N/N passed>` | `<test scope>` |
+
+   ```sh
+   <exact runnable test command>
+   ```
+
+   <1-line honest scope limitation; add AI-assistance + human diff review disclosure in the repo's designated section when required.>
+   ```
    - **Strip internal inbox metadata** (`Attached diff SHA-256`, `Native on target: Pending`, `## Patch` blocks): GitHub displays the diff natively.
+   - **Avoid bare cross-PR `#<num>` references** (only link our own tracking Issue with `Fixes #<issue>`).
 3. **Minimal regression test**: Include a clean unit/regression test matching the repo's layout and linters (`compileall`, `pytest`, `black`/`isort`/`ruff`).
 
-## 4. Canonical Community Branding Footer
+## 4. Canonical Single-Line Footer (No Badges or Images)
 
-Every NumericBridge PR draft and public upstream PR ends with the unified footer (auto-rendered by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py`):
+Every NumericBridge PR draft and public upstream PR ends with one restrained plain-Markdown line (auto-rendered by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py` — **no shields.io badges, no inline logos, no HTML tables**):
 
-```html
+```markdown
 ---
-<p>
-  <a href="https://numericbridge.com"><img src="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge/efe48ac7f3fdd18f4c721820ff8eeab342e121af/docs/images/numericbridge-logo.svg" height="22" align="absmiddle" alt="NumericBridge" /></a>
-  <strong><a href="https://numericbridge.com">NumericBridge Community</a></strong> — Cross-stack precision alignment &amp; repair
-  <a href="https://github.com/FreedomIntelligence/NumericBridge"><img src="https://img.shields.io/badge/GitHub-NumericBridge-2563EB?style=flat-square&logo=github" align="absmiddle" alt="NumericBridge GitHub" /></a>
-  <a href="https://numericbridge.com/#/cases"><img src="https://img.shields.io/badge/Case%20Library-numericbridge.com-009688?style=flat-square" align="absmiddle" alt="Case Library" /></a>
-</p>
+*Diagnosed and verified with [NumericBridge](https://numericbridge.com) ([Case Library](https://numericbridge.com/#/cases)).*
 ```
 
-When a contributor has explicitly authorized named attribution (`github` or `nickname`), append one subtitle line inside `<p>`:
+When a published public `case_id` exists, link directly to that case (`https://numericbridge.com/#/cases/<case_id>`):
 
-```html
-  <br />
-  <sub>Discovered by @handle</sub>
+```markdown
+---
+*Diagnosed and verified with [NumericBridge](https://numericbridge.com) ([Case <case_id>](https://numericbridge.com/#/cases/<case_id>)).*
+```
+
+When a contributor has explicitly authorized named attribution (`github` or `nickname`), append ` · Discovered by @handle` inside the same line:
+
+```markdown
+---
+*Diagnosed and verified with [NumericBridge](https://numericbridge.com) ([Case Library](https://numericbridge.com/#/cases)) · Discovered by @handle.*
 ```

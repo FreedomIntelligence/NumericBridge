@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tools.pr_draft import render_legacy_branded_pr_footer, render_pr_footer
 from tools.strict_pr import inspect_template, load_registry, render_pr, verify_pr
 
 
@@ -73,12 +74,25 @@ class StrictPRTests(unittest.TestCase):
         self.assertIn('- [ ] Human reviewer ran the tests\n* [ ] Docs were updated', body)
         self.assertNotIn('Instructions stay in Git.', body)
         self.assertNotIn('[x]', body)
-        self.assertEqual(body.count('NumericBridge Community'), 1)
-        self.assertIn('numericbridge-logo.svg', body)
+        self.assertIn('*Diagnosed and verified with [NumericBridge](https://numericbridge.com) ([Case Library](https://numericbridge.com/#/cases)).*', body)
+        self.assertNotIn('numericbridge-logo.svg', body)
+        self.assertNotIn('img.shields.io', body)
         self.assertIn('https://numericbridge.com/#/cases', body)
         self.assertTrue({'dco', 'human_review', 'human_test', 'issue_link', 'upstream_checklist'} <= set(data['pending_checks']))
         self.assertEqual(verify_pr(data, attribution=ANONYMOUS, trusted_repos=self.registry), data)
-        # Legacy single-line footer remains accepted during verify_pr rollout.
+        # Case deep-link helper emits direct case URL without badges.
+        case_footer = render_pr_footer(case_id='roll-fsdp2-generate')
+        self.assertIn('([Case roll-fsdp2-generate](https://numericbridge.com/#/cases/roll-fsdp2-generate))', case_footer)
+        self.assertNotIn('shields.io', case_footer)
+        # Historical branded HTML-badge footer and legacy <sub> footer remain accepted during verify_pr rollout.
+        branded = deepcopy(data)
+        branded['body_markdown'] = (
+            branded['body_markdown'].split('\n\n---\n')[0]
+            + '\n\n'
+            + render_legacy_branded_pr_footer(ANONYMOUS, escape_markdown=True)
+            + '\n'
+        )
+        self.assertEqual(verify_pr(branded, attribution=ANONYMOUS, trusted_repos=self.registry), branded)
         legacy = deepcopy(data)
         legacy_footer = (
             '---\n<sub>Diagnosed and verified with '
@@ -91,7 +105,7 @@ class StrictPRTests(unittest.TestCase):
     def test_scope_of_trusted_footer_and_verification_against_tampering(self):
         named = {'mode': 'nickname', 'name': 'Reviewer_1'}
         data = self.render(attribution=named)
-        self.assertIn('Discovered by Reviewer\\_1</sub>', data['body_markdown'])
+        self.assertIn('Discovered by Reviewer\\_1.*', data['body_markdown'])
         self.assertEqual(len(data['attribution']['scope']), 3)
         for updates in (dict(body_markdown=data['body_markdown'].replace('### Observed', '## Observed')),
                         dict(body_markdown=data['body_markdown'] + '\n## Summary\n\nDuplicate.'),

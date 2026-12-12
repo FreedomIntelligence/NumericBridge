@@ -23,6 +23,7 @@ from .pr_draft import (
     LEGACY_NUMERICBRIDGE_CASES_URL,
     NUMERICBRIDGE_CASES_URL,
     NUMERICBRIDGE_REPO_URL,
+    render_legacy_branded_pr_footer,
     render_pr_footer,
 )
 
@@ -37,7 +38,7 @@ _PLACEHOLDER = re.compile(r'\b(?:TODO|TBD|FIXME|XXX)\b|<fill[^>]*>|\{\{[^}]+\}\}
 _FOOTNOTE = re.compile(r'\[\^[^\]\s]+\]')
 _NESTED_STRUCTURE = re.compile(r'^\s*(?:(?:[-*+] |\d+[.)] )\s*)+(?:[#>]|`{3,}|~{3,})')
 _FOOTER_MARKER = re.compile(
-    r'<\s*/?sub\s*>|Diagnosed and verified with|Discovered by|NumericBridge Community|numericbridge-logo\.svg',
+    r'<\s*/?sub\s*>|Diagnosed and verified with|Discovered by|NumericBridge Community|numericbridge-logo\.svg|img\.shields\.io',
     re.I,
 )
 _SELF_ATTESTATION = re.compile(
@@ -386,9 +387,11 @@ def _credit(attribution):
     raise ValueError('Invalid authorized contributor name or mode')
 
 
-def _footer(credit, *, footer_style='branded', cases_url=NUMERICBRIDGE_CASES_URL):
-    if footer_style == 'branded':
+def _footer(credit, *, footer_style='plain', cases_url=NUMERICBRIDGE_CASES_URL):
+    if footer_style == 'plain':
         return render_pr_footer(credit, escape_markdown=True)
+    if footer_style == 'branded':
+        return render_legacy_branded_pr_footer(credit, escape_markdown=True)
     identity = credit.get('name', '').replace('_', '\\_')
     suffix = f' · Discovered by {identity}' if identity else ''
     return (f'---\n<sub>Diagnosed and verified with [NumericBridge]({NUMERICBRIDGE_REPO_URL}) · '
@@ -477,7 +480,7 @@ def _claim_consistency(checks, contents):
 
 def render_pr(*, repository, base_branch, target_commit, title, template_path=None,
               section_contents, checks, attribution, trusted_repos, allow_unverified_default=False,
-              _footer_style='branded', _cases_url=NUMERICBRIDGE_CASES_URL):
+              _footer_style='plain', _cases_url=NUMERICBRIDGE_CASES_URL):
     """Build one strict draft; section_contents are indexed in inspect_template order."""
     if (not isinstance(title, str) or not title.strip() or title.strip() != title or len(title) > 120
             or any(ord(c) < 32 or ord(c) == 127 for c in title) or _has_placeholder(title)
@@ -546,8 +549,13 @@ def verify_pr(document, *, attribution, trusted_repos):
         actual_json = canonical(document)
         same = canonical(expected) == actual_json
         if not same:
-            for legacy_cases_url in (LEGACY_NUMERICBRIDGE_CASES_URL, NUMERICBRIDGE_CASES_URL):
-                legacy = render_pr(**source, **render_kwargs, _footer_style='legacy', _cases_url=legacy_cases_url)
+            legacy_variants = (
+                ('branded', NUMERICBRIDGE_CASES_URL),
+                ('legacy', LEGACY_NUMERICBRIDGE_CASES_URL),
+                ('legacy', NUMERICBRIDGE_CASES_URL),
+            )
+            for legacy_style, legacy_cases_url in legacy_variants:
+                legacy = render_pr(**source, **render_kwargs, _footer_style=legacy_style, _cases_url=legacy_cases_url)
                 if canonical(legacy) == actual_json:
                     return legacy
     except (TypeError, ValueError) as exc:
