@@ -5,7 +5,7 @@ Single specification for all upstream pull requests drafted from NumericBridge d
 ## 1. Target Repository & Branch Rules
 
 - **Official upstream repo only**: Target the canonical library/framework (`owner/repo`). **Never** target `FreedomIntelligence/NumericBridge`, `NumericBridge-admin`, `NumericBridge-site`, or a personal fork.
-- **Real maintained branch only**: Target `main` or an active maintained release branch (`ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). **Never** target a Git tag (e.g. `v0.15.0`, `0.7.5`), invented branch (`community-*-backport`), or frozen branch. If already fixed on `main` with no maintained release branch, emit `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` (no `PatchCandidate` / PR draft).
+- **Real maintained branch only**: Target `main` or an active maintained release branch (`ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). **Never** target a Git tag (e.g. `v0.15.0`, `0.7.5`), invented branch (`community-*-backport`), or frozen branch. If already fixed on `main` with no maintained release branch, emit `contribution_decision={"decision": "fixed_upstream", "fixed_in": "...", "reason": "..."}` (no `PatchCandidate` / PR draft).
 - **Clean linking**: Before filing publicly, confirm the bug still exists on target HEAD and is not already merged. Link only our own tracking Issue via `Fixes #<issue>`—never add `Related: #<other-pr>` cross-links to unrelated PRs.
 
 ## 2. Maintainer-Side Upstream Filing Policy (Anti-Sniping & Paced)
@@ -26,7 +26,7 @@ When `prepare_contribution` runs without a local upstream clone (`format_status=
 
 ### Stage B — Public Upstream GitHub PR
 
-1. **Follow the upstream template**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`strict_pr.py` / `pr_draft.py inspect --repo`). Match headings, title prefixes (`[Bugfix]`, `fix(scope):`), lint/style rules, DCO (`Signed-off-by` when required), and checklists (check only completed items; never forge attestations).
+1. **Follow the upstream template**: Read `.github/PULL_REQUEST_TEMPLATE*` and `CONTRIBUTING.md` at the target commit (`tools/strict_pr.py:inspect_template` / `pr_draft.py inspect --repo CLONE --ref TARGET_COMMIT [--repository OWNER/REPO]`). Match headings, title prefixes (`[Bugfix]`, `fix(scope):`), lint/style rules, DCO (`Signed-off-by` when required), and checklists (check only completed items; never forge attestations).
 2. **Fallback 3-section layout (when no template exists)**:
    - `## Problem` — concise trigger, expected vs. observed behavior, and relevant context.
    - `## Change` — bullet summary of the minimal fix and added tests.
@@ -34,7 +34,7 @@ When `prepare_contribution` runs without a local upstream clone (`format_status=
    - **Strip internal inbox metadata** (`Attached diff SHA-256`, `Native on target: Pending`, `## Patch` blocks): GitHub displays the diff natively.
 3. **Minimal regression test**: Include a clean unit/regression test matching the repo's layout and linters (`compileall`, `pytest`, `black`/`isort`/`ruff`).
 
-## 4. Canonical Community Branding Footer (Plan B)
+## 4. Canonical Community Branding Footer
 
 Every NumericBridge PR draft and public upstream PR ends with the unified footer (auto-rendered by `tools/pr_draft.py:render_pr_footer` and `tools/strict_pr.py`):
 

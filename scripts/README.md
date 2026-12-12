@@ -23,7 +23,9 @@ python -B -m scripts smoke-install
 | `export-search` | Builds deterministic `data/search-index.json` for browser and standalone skill search (`--check` fails on missing, stale, or edited snapshots). |
 | `install` | Exports self-contained skills (bundling required `tools/`) into a fresh directory. |
 | `smoke-install` | Requires NumPy + Torch; exports skills and runs a CPU gradient/repair smoke test (no downloads or accelerator). |
-| Additional modules | `collect-differences`, `prepare-public`, `export-paper`, `rsi-snapshot`, `validate-history`, `validate-differences`, `validate-immutability` (see each module docstring; [history-integration.md](../docs/history-integration.md) defines planning vs. publication). |
+| Additional CLI commands | `collect-differences`, `prepare-public`, `export-paper`, `rsi-snapshot`, `validate-immutability` (see module docstrings; [history-integration.md](../docs/history-integration.md) defines planning vs. publication). Note: legacy `validate-history` and `validate-differences` hardcode `community/site/` (no `--site` flag) and fail on this catalog-free checkout; use `community.records validate --site "$SITE"` instead. |
+| Direct-invocation scripts | `python -B -m scripts.workflow_release` (release ZIP + SHA-256), `python -B -m scripts.site_bundle` (static site preview bundle), `python -B -m scripts.skills_release` (legacy skill release helper). |
+| Public CI unit suites | 13 tracked `unittest` modules (`scripts/test_*.py`) plus 10 in `community/test_*.py`, run automatically by `.github/workflows/ci.yml`. |
 
 **Execution invariants**: Paths resolve against the checkout root regardless of cwd. Network/external access happens **only** on explicit collector/refresh invocations (never during import or validation). Exporters keep no-overwrite and privacy bounds and never upgrade partial evidence to numerical acceptance.
 
@@ -43,8 +45,8 @@ Run from repository root (flags unchanged; `.github/` retains GitHub platform co
 | Retired `.github/` script | Current command |
 |---|---|
 | `validate.py` | `python -B -m scripts validate` |
-| `validate_history.py` | `python -B -m scripts validate-history` |
-| `validate_differences.py` | `python -B -m scripts validate-differences` |
+| `validate_history.py` | `python -B -m community.records validate --site "$SITE"` (catalog-free checkout; legacy `scripts validate-history` hardcodes `community/site/`) |
+| `validate_differences.py` | `python -B -m community.records validate --site "$SITE"` (catalog-free checkout; legacy `scripts validate-differences` hardcodes `community/site/`) |
 | `validate_immutability.py` | `python -B -m scripts validate-immutability` |
 | `collect_differences.py` | `python -B -m scripts collect-differences` |
 | `export_paper_results.py` | `python -B -m scripts export-paper` |

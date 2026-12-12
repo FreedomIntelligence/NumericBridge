@@ -17,7 +17,7 @@
 
 <p align="center"><a href="#框架概览">框架概览</a> · <a href="#快速开始">快速开始</a> · <a href="#典型案例">典型案例</a> · <a href="#评测与修复历史">评测与修复历史</a></p>
 
-NumericBridge 用于对比、诊断和修复推理、训练与强化学习（RL）中的数值差异。确认配置后，可选择查阅社区案例，再在自己的环境中运行检查。修复用原负载复验，结果可选择分享给社区。
+NumericBridge 用于对比、诊断和修复推理、训练、强化学习（RL）与扩散生成中的数值差异。确认配置后，可选择查阅社区案例，再在自己的环境中运行检查。修复用原负载复验，结果可选择分享给社区。
 
 ## 框架概览
 
@@ -52,11 +52,15 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 
 ## 工作流与 Skill
 
-[工作流](skills/numericbridge/references/workflow.md)按需加载各阶段的 Skill：[Framework Adapt](skills/framework-adapt/SKILL.md) 准备原生环境，[Precision Compare](skills/precision-compare/SKILL.md) 采集和对比，支持的路径运行失败或发现值得调查的数值差异时，进入 [Precision Repair](skills/precision-repair/SKILL.md)；诊断发现算子超出 FP64 误差范围时，进入 [Operator Optimize](skills/operator-optimize/SKILL.md)，给出每个方案的精度和速度。每一步沿用已确认的需求和证据。
+[工作流](skills/numericbridge/references/workflow.md)按需加载当前阶段对应的 Skill，并全程复用已确认的需求与证据：
+- [Framework Adapt](skills/framework-adapt/SKILL.md) — 原生环境准备与预检
+- [Precision Compare](skills/precision-compare/SKILL.md) — 采集对比与固定档位验收
+- [Precision Repair](skills/precision-repair/SKILL.md) — 分诊定位、最小修复与原任务复验
+- [Operator Optimize](skills/operator-optimize/SKILL.md) — 面向 FP64 的配置、后端与算子优化（附配对耗时）
 
-任务配方与判定档位：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [扩散 / 视频生成（`nb-diffusion-v1`）](skills/precision-compare/references/acceptance.md)（内置纯 NumPy `compare_media.py` SSIM / PSNR / 时序一致性比对）。
+任务配方与判定档位：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [扩散 / 视频生成](skills/precision-compare/references/diffusion.md)（[`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md)，内置纯 NumPy `compare_media.py` SSIM / PSNR / 时序一致性比对）。
 
-`v0.3.0` 提效与扩展工具：一站式案例初始化（`tools/bootstrap_case.py`）、运行前环境一致性门禁（`tools/check_env_parity.py`）、全链路 CPU 参考协议（`tools/cpu_reference.py`）、`算力 × 任务 × 框架` 标准采集配方与内置适配器（`tools/recipe_lookup.py` + `vllm`/`transformers`/`diffusion`）、日志摘要（`tools/summarize_log.py`），以及可选 `cannbot` 算子优化接口（`skills/operator-optimize/scripts/cannbot_handoff.py`）。
+`v0.3.0` 提效与扩展工具：一站式案例初始化（`tools/bootstrap_case.py`）、运行前环境一致性门禁（`tools/check_env_parity.py`）、全链路 CPU 参考协议（`tools/cpu_reference.py`）、`算力 × 任务 × 框架` 标准采集配方与内置适配器（`tools/recipe_lookup.py` + `skills/precision-compare/scripts/adapters/`），以及可选 `cannbot` 算子优化接口（`skills/operator-optimize/scripts/cannbot_handoff.py`）。最新 `main` 分支还包含日志摘要工具（`tools/summarize_log.py`）与分层阶段手册（`skills/precision-repair/references/stage-*.md`）。
 
 [双端自动化](skills/precision-compare/references/automation.md)包括可执行计划、有界后台续跑、Ascend 910C 与 B200 的原生 vLLM 预检，以及经明确授权的最小推理证据交换。对已完成本地评测但卡在目录校验的旧案例，可[恢复正式预览](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint)，无需重评或提交。
 
@@ -73,7 +77,9 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 
 ## 参与贡献
 
-投稿工具会自动获取并校验官方目录，无需投稿人提供目录压缩包或校验码。通过[社区投稿 MCP](community/README.md#typed-contribution-input) 的 `prepare_contribution` 分享实测结果、已验证的问题或补丁候选。附上可复现的范围、结果和证据；原始验收和补丁局部回归分开记录。完整补丁和上游 PR 草稿仅交给维护者评审，由维护者决定发布哪些内容、是否向上游开 PR。[社区记录指南](skills/precision-compare/references/community-records.md) · [发布规则](docs/publication.md)
+投稿工具会自动获取并校验官方目录，无需投稿人提供目录压缩包或校验码。通过[社区投稿 MCP](community/README.md#typed-contribution-input) 的 `prepare_contribution` 分享实测结果、已验证问题或补丁候选，附上可复现范围与证据，并将原始验收与补丁局部回归分开记录。
+
+完整补丁与上游 PR 草稿仅提交给维护者评审，由维护者决定发布范围与上游提交策略。[社区记录指南](skills/precision-compare/references/community-records.md) · [发布规则](docs/publication.md)
 
 [社区鸣谢](https://numericbridge.com/#/acknowledgments)记录已收录案例的贡献。
 

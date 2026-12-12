@@ -5,11 +5,11 @@ Diagnosis writes one handoff per localized operator as
 
 | Field | Content |
 |---|---|
-| `issue` | The diagnosis.json hypothesis ID and its finding |
+| `issue` | The `diagnosis.json` hypothesis ID (e.g. `"H11"`) and optional short finding |
 | `operator` | Name, module or class, call site and the side(s) that run it |
 | `shapes` | Shapes and dtypes observed in the case, with the reduction length |
 | `reference_semantics` | The model's reference implementation (file, revision, lines) and what it fixes: reduction dtype, rounding point, epsilon placement, weight offset |
-| `operands` | Captured operand files with SHA-256, for each side |
+| `operands` | Captured operand files with 64-char lowercase hex SHA-256, for each side |
 | `verdict` | The `operator_verdict.py` report on those operands |
 | `reading` | `a_deviates`, `b_deviates`, `shared_policy` or `not_the_source` from `operator_verdict.py` |
 | `slow_fix` | The framework-level fix that follows the reference, with its operator error, or `null` |
@@ -37,9 +37,9 @@ reference precision:
                "report": "result/optimize/gemma-rmsnorm/kernel-report.json"},
   "end_to_end": {"metric": "target_logprob_mae", "before": 0.127079, "after": 0.112766},
   "reproduce": {
-    "operator": "python scripts/operator_verdict.py --spec result/optimize/gemma-rmsnorm/operator-verdict-spec.json",
+    "operator": "python skills/precision-repair/scripts/operator_verdict.py --spec result/optimize/gemma-rmsnorm/operator-verdict-spec.json",
     "workload": "run-native.sh",
-    "kernel_check": "python scripts/kernel_check.py --spec result/optimize/gemma-rmsnorm/kernel-spec.json"
+    "kernel_check": "python skills/operator-optimize/scripts/kernel_check.py --spec result/optimize/gemma-rmsnorm/kernel-spec.json"
   },
   "entry": "optional"
 }

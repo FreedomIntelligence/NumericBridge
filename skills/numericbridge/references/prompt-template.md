@@ -11,6 +11,7 @@ Fill in what you want to evaluate or fix and leave optional fields blank. The se
 </workflow_pin>
 <task_spec>
 任务目标：【测什么，或解决什么精度问题】（推理 / SFT / RL / 扩散视频）
+对比双端：【如 Ascend 910C vs NVIDIA H200 + 框架版本，或单卡 vs CPU 参考】
 模型与版本：【模型名/commit 或本地路径，建议提前准备好模型以节省下载时间】
 已有材料（可选）：【案例目录、交接记录或链接】
 </task_spec>
@@ -35,11 +36,12 @@ Always use the latest NumericBridge repository (https://github.com/FreedomIntell
 </workflow_pin>
 <task_spec>
 Goal: [evaluate or fix a precision issue] (inference / SFT / RL / diffusion)
-Model & revision: [pinned model/commit or local path; pre-downloading saves setup time]
+Stacks to compare: [e.g. Ascend 910C vs NVIDIA H200 + framework versions, or single accelerator vs CPU reference]
+Model and revision: [pinned model/commit or local path; pre-downloading saves setup time]
 Existing material (optional): [case directory, handoff, or link]
 </task_spec>
 <constraints>
-Resources & custom requirements (optional): [authorized hardware/queues, budget, untouched paths, or custom rules]
+Resources and custom requirements (optional): [authorized hardware/queues, budget, untouched paths, or custom rules]
 Community sharing (optional): [local delivery by default; write "prepare a redacted preview, require separate approval before sending" if desired]
 </constraints>
 <execution_rules>

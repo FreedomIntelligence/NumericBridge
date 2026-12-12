@@ -14,7 +14,7 @@ python scripts/diagnostic_round.py probe --input probe-control.json
 | Field | Value |
 |---|---|
 | `schema_version` | `1` |
-| `trigger` | Acceptance `verdict: "fail"` + `evidence` (report ref), or a `native_failure` object (below) |
+| `trigger` | Acceptance `verdict: "fail"` or `"noise_limited"` + `evidence` (report ref), or a `native_failure` object (below) |
 | `accelerator_seconds_limit`, `check_limit` | Approved integer limits for this round (count accelerator-seconds across all devices) |
 | `prior_accelerator_seconds`, `prior_checks` | Optional spend/count outside `checks` charged to this budget (never double-count) |
 | `checks` | Checks in execution order, including negative, interrupted, and blocked checks |
@@ -26,13 +26,13 @@ python scripts/diagnostic_round.py probe --input probe-control.json
 {"kind":"native_failure","evidence":"original/summary.json","reproduction":"repeat/summary.json"}
 ```
 
-Pass this object to `diagnosis_state.py init --native-failure` and set it as `trigger` in the ledger.
+Save this object to a JSON file and pass its file path to `diagnosis_state.py init --native-failure FILE`, and embed the same object as `trigger` in the ledger.
 
 ### Check fields & dependencies
 
-- **Required fields**: `id`, `kind` (`offline`, `native`, `probe`), `phase`, `fingerprint`, `question`, `on_match`, `on_mismatch`, `estimated_accelerator_seconds`.
-- **Resource**: Optional `resource` defaults to `cpu` for `offline`, `accelerator` otherwise. Set `resource: "cpu"` for CPU-native runs/taps; only CPU-only checks charge `0` accelerator-seconds.
-- **Branching & fingerprinting**: `on_match` and `on_mismatch` must produce distinct next decisions. Derive `fingerprint` from inputs, runtime, batch/coordinates, method, and factor under test (a new label never justifies re-running a negative).
+- **Required fields**: `id`, `kind` (`offline`, `native`, `probe`), `phase`, `fingerprint` (must be a **64-char lowercase hex SHA-256** digest), `question`, `on_match`, `on_mismatch`, `estimated_accelerator_seconds`.
+- **Resource & estimate bounds**: Optional `resource` defaults to `cpu` for `offline`, `accelerator` otherwise (`offline` is always `cpu`). Set `resource: "cpu"` for CPU-native runs/taps; `estimated_accelerator_seconds` must be `0` for `cpu` and `>= 1` for `accelerator`.
+- **Branching & fingerprinting**: `on_match` and `on_mismatch` must produce distinct next decisions. Hash inputs, runtime, batch/coordinates, method, and factor under test to build the SHA-256 `fingerprint` (a new label never justifies re-running a negative).
 - **Dependencies** (never put one prerequisite in both lists):
   - `depends_on`: consumes usable results from earlier checks.
   - `after`: waits for an earlier check to settle even if unusable; marks the follow-up **diagnostic-only** (crash/capture debugging, never original attribution).
@@ -42,9 +42,9 @@ Pass this object to `diagnosis_state.py init --native-failure` and set it as `tr
 
 | State | Rules |
 |---|---|
-| `planned` | Eligible when dependencies and budget allow. Reuse a finished check with matching `fingerprint` + usable `match`/`mismatch` (and passing exact control for `probe`) by referencing `reused`. `unusable_prior_result` / `unusable_dependency` block relaunch—replan from independent evidence or materially change the method first. |
+| `planned` | Eligible when dependencies and budget allow. When a finished check already exists with the same `fingerprint` and a usable `match`/`mismatch` (plus passing exact control for `probe`), the tool emits output field `reused` instead of recommending a relaunch. `unusable_prior_result` / `unusable_dependency` block relaunch—replan from independent evidence or materially change the method first. |
 | `running` | Attach `job_receipt`. Reconcile the native process first (a wrapper timeout is not terminal). One independent check may run alongside existing reservations; dependents wait. |
-| `finished` | Record `actual_accelerator_seconds`, `outcome` (`match`, `mismatch`, `inconclusive`), `evidence` (≥ 1 ref), and `probe_control` (for `probe`). Crashed probes without paired receipts are `inconclusive`, never attribution. `settled` preserves outcome/evidence while still charging budget. `usable_result: false` prevents reuse and blocks `depends_on`. `after` follow-ups stay `diagnostic_only`. Charge all deliberate repeats inside one check. |
+| `finished` | Record `actual_accelerator_seconds`, `outcome` (`match`, `mismatch`, `inconclusive`), `evidence` (≥ 1 ref), and `probe_control` (for `probe`). Crashed probes without paired receipts are `inconclusive`, never attribution. Tool-computed output fields: `settled` (outcome/evidence preserved while budget is charged), `usable_result` (set to `false` by the tool when `outcome` is `inconclusive`, `probe_control` is unverified, `after` is set, or a dependency is unusable—preventing reuse and blocking `depends_on`), and `diagnostic_only` (set for `after` follow-ups). Charge all deliberate repeats inside one check. |
 | `blocked` | Record `blocker` (`access`, `resource_scope`, `missing_evidence`) and concrete `detail` (the tool sets `budget` for budget-blocked checks). Increase limits only with an explicit new resource grant. |
 
 ### Actions & delivery boundaries
@@ -61,7 +61,7 @@ Before attributing a difference from an instrumented native path, pair a small *
 
 | Receipt field | Meaning |
 |---|---|
-| `side`, `run_id`, `evidence` | Same `side`, distinct `run_id`, native receipt reference |
+| `side`, `run_id`, `evidence` | Same `side`, distinct `run_id`, and distinct `evidence` native receipt references |
 | `workload_sha256`, `runtime_sha256`, `schedule_sha256`, `coordinates_sha256` | SHA-256 of actual inputs, shared runtime/config (excluding probe), observed native schedule, and paired endpoint coordinates |
 | `expected`, `observed`, `endpoint_sha256` | Pilot endpoint counts and canonical-byte SHA-256 in coordinate order (e.g., serving scores or SFT gradients); requires full coverage of the declared pilot across all contributing ranks |
 

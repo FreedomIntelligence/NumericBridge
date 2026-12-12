@@ -1,8 +1,9 @@
-# Stage 2: Patch, Focused Regression & Original-Workload Verification
+# Phase 3: Patch, Focused Regression & Original-Workload Verification
 
 Load this reference once a defect or numerical-policy cause is localized and repair is in scope.
 
 Tools: [intervention effects](../scripts/replay.py),
+[focused verification](../../precision-compare/scripts/focused_verify.py),
 [acceptance and measured identity](../../precision-compare/references/acceptance.md#repair-completion-evidence),
 [interrupted run recovery](../../precision-compare/references/comparison.md#recover-an-interrupted-stage).
 
@@ -25,9 +26,7 @@ Tools: [intervention effects](../scripts/replay.py),
 
 ## Focused-verification record
 
-For a changed final candidate, put `focused_report` in the checkpoint candidate
-entry and include that path in its `evidence`. Save a JSON record for the same
-focused test before and after the change:
+For a changed final candidate, generate and validate the `focused-verification` JSON automatically from `record_run` receipts via [focused_verify.py](../../precision-compare/scripts/focused_verify.py) (`run` or `from-runs`), put its path in `focused_report` on the checkpoint candidate entry, and include that path in `evidence`:
 
 ```json
 {"kind":"focused-verification","schema_version":1,"defect_id":"mask-offset",
@@ -41,7 +40,7 @@ artifacts and a separate original-workload acceptance report.
 
 ## Upstream draft precheck
 
-Draft tools: [upstream status](../../numericbridge/references/workflow.md#stages-and-handoffs),
+Draft tools: [upstream status policy](../../numericbridge/references/stage-diagnose-repair.md#upstream-status-check-on-confirmed-library-defect),
 [upstream PR format](upstream-pr-format.md),
 [upstream_status.py](../../precision-compare/scripts/upstream_status.py),
 [pr_draft.py](../../precision-compare/scripts/pr_draft.py).
@@ -49,7 +48,7 @@ Draft tools: [upstream status](../../numericbridge/references/workflow.md#stages
 ```xml
 <draft_precheck>
   <refs>Check merged code on main, latest release and the pinned ref. Target only the official upstream repository (never FreedomIntelligence/NumericBridge or a personal fork) and a real maintained upstream branch (never invent a branch name like community-0.7.5-backport; keep backports for unmaintained releases in NumericBridge records only).</refs>
-  <template>Follow references/upstream-pr-format.md. Use pr_draft.py inspect --repo to check the target template and contribution guide, including DCO, title prefix, style/lint rules and required checklist items. Public upstream PRs follow the official template when present or concise Problem / Change / Validation (without internal diff SHA-256 metadata), include a minimal regression test whenever feasible, and end with the unified NumericBridge Community logo + badge footer.</template>
+  <template>Follow references/upstream-pr-format.md. Use pr_draft.py inspect --repo CLONE --ref TARGET_COMMIT [--repository OWNER/REPO] to check the target template and contribution guide, including DCO, title prefix, style/lint rules and required checklist items. Public upstream PRs follow the official template when present or concise Problem / Change / Validation (without internal diff SHA-256 metadata), include a minimal regression test whenever feasible, and end with the unified NumericBridge Community logo + badge footer.</template>
   <fallback when="no template">In the NumericBridge inbox draft, use Problem / Change / Validation / Patch with the unified NumericBridge Community footer and record fallback_used: true for maintainer review.</fallback>
 </draft_precheck>
 ```

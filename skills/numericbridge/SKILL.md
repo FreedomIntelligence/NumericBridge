@@ -21,8 +21,8 @@ description: Run the NumericBridge precision workflow for inference, SFT, RL, or
 
 <execution_rules>
 
-- **Load minimally**: Read only the current stage playbook (`stage-setup-compare.md`, `stage-diagnose-repair.md`, or `stage-deliver-contribute.md`).
-- **Keep stdout compact**: Pass `--output FILE` to CLI tools so full JSON stays on disk, and pipe verbose test/training logs through `tools/summarize_log.py --save-raw <path>.log`.
+- **Load minimally**: Read only the current stage playbook ([stage-setup-compare.md](references/stage-setup-compare.md), [stage-diagnose-repair.md](references/stage-diagnose-repair.md), or [stage-deliver-contribute.md](references/stage-deliver-contribute.md)).
+- **Keep stdout compact**: Pass `--output FILE` to CLI tools that support it so full JSON stays on disk, and pipe verbose test/training logs through `python -B -m tools.summarize_log --save-raw <path>.log`.
 - **Keep cases moving**: A reply ends a turn, not a case; save `case-state.json` before replying.
 
 </execution_rules>

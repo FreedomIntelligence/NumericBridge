@@ -36,9 +36,10 @@ python scripts/tool_help.py --full tree_compare     # full contract
 
 ### Comparator rules
 
-- **Adapters own alignment**: Semantic correspondence, masks, shifts, input/state, and dtype identity live in adapters (return `{dtype: native_dtype, values: exported_array}` to preserve dtype). Equal names/shapes do not imply correspondence.
+- **Adapters own alignment**: Semantic correspondence, masks, shifts, input/state, and dtype identity live in adapters (for `compare_trees(..., leaf_adapter=...)`, return `{dtype: native_dtype, values: exported_array}` to preserve dtype). Equal names/shapes do not imply correspondence.
 - **Numeric precision & contracts**: `exact_equal` requires finite equal values + equal dtypes; all other metrics compute in FP64. Keep `thresholds: null` in comparator contracts; judge only with [acceptance.md](acceptance.md).
-- **Manifest CLI conventions**: Run from the skill directory with fresh `--output` paths (`--contract`, `--side-a`, `--side-b`). Put shared settings in `common`, intentional differences in `side_conditions`, and actual rank settings/versions per rank (checked by [conditions.py](../scripts/conditions.py)). Use `--all-findings` for every differing coordinate and `groups={name: array_names}` for single-scan grouped reports. Exit codes: `0=metrics`, `1=unavailable`, `2=CLI error`.
+- **Manifest CLI conventions**: Run `compare_tensors.py`, `compare_target_scores.py`, `compare_distributions.py`, and `compare_scores.py` from the skill directory with fresh `--output` paths (`--contract`, `--side-a`, `--side-b`). Put shared settings in `common`, intentional differences in `side_conditions`, and actual rank settings/versions per rank (checked by [conditions.py](../scripts/conditions.py)). Exit codes: `0=metrics`, `1=unavailable`, `2=CLI error`.
+- **Array & tree CLI conventions**: In `array_compare.py` (`--metrics`) and `tree_compare.py`, use `--all-findings` to emit every differing coordinate (and `groups={name: array_names}` / `--groups` in `array_compare.py` for single-scan grouped reports). Note: `tree_compare.py` uses exit codes `0`/`2`.
 - Examples: [fixed-history inference](../examples/fixed-history-inference.md) · [gradient comparison](../examples/compare_gradients.py).
 
 ```sh
@@ -72,7 +73,7 @@ Execution, resource identity, and evidence transport live in shared `tools/` (th
   ```sh
   python scripts/evidence_bundle.py fetch fetch.json NEW_SIDE_DIRECTORY
   ```
-- **Workflow plans (`workflow.py`)**: Initialize via `workflow.py init --task inference|sft|rl|diffusion --sides A,B --output plan.json` (or `tools/bootstrap_case.py`), then execute concurrently:
+- **Workflow plans (`workflow.py`)**: Initialize via `workflow.py init --task inference|sft|rl [--profile nb-default-v1|nb-diffusion-v1] --sides A,B --output plan.json` (diffusion uses `--task inference --profile nb-diffusion-v1`; or run `python -B -m tools.bootstrap_case` from checkout root), then execute concurrently:
   ```sh
   python scripts/workflow.py run --plan task.json --workspace work [--jobs 2]
   python scripts/workflow.py status --plan task.json --workspace work
@@ -93,7 +94,7 @@ Execution, resource identity, and evidence transport live in shared `tools/` (th
 Pack selected files with verified SHA-256 and sizes (replay needs `REPLAY.json`; see [replay_bundle.py](../scripts/replay_bundle.py)):
 
 ```sh
-python scripts/evidence_bundle.py pack SELECTED_FILES NEW.zip
+python scripts/evidence_bundle.py pack SOURCE_DIR NEW.zip
 python scripts/evidence_bundle.py verify NEW.zip
 python scripts/replay_bundle.py --bundle NEW.zip --output-root runs
 ```
@@ -126,4 +127,5 @@ Compute paired metrics in FP64:
 
 - **Hidden states**: Also report per-valid-token cosine mean, P1, and min (global cosine can mask bad tokens).
 - **Parameter updates**: Compute $\theta_{\text{after}}-\theta_{\text{before}}$ promoted to at least FP32.
+- **Diffusion / video tensors** ([diffusion.md](diffusion.md)): `compare_tensors.py` accepts only `observations|gradients|postclip-gradients|updates`, so compare `diffusion-step`, `diffusion-latent`, and `diffusion-pixel` arrays via `array_compare.py --metrics` (which computes `rel L2` = $\lVert a-b\rVert_2 / \max(\lVert a\rVert_2, \lVert b\rVert_2)$) and pass them to `acceptance.py --profile nb-diffusion-v1 --array-report STAGE PATH` alongside `compare_media.py` scalar reports.
 - **NaN / Inf**: Run `compare_tensors.py --mode nonfinite` and report anomaly counts + paired-finite coverage alongside finite-subset metrics.

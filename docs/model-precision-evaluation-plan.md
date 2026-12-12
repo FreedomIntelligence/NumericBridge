@@ -28,8 +28,8 @@ not by itself establish numerical acceptance.
 ## 1 Start here
 
 1. Read repository `AGENTS.md` and the relevant skill entrypoints. Locate the
-   checkout using the working directory and Git root; do not assume the folder
-   is named `precision-skill` on every host.
+   checkout using the working directory and Git root; do not assume a fixed
+   directory name on every host.
 2. Create or locate the private case at `projects/<project>/cases/<case>/`.
    Retain an existing case when continuing its workload. Do not move historical
    runs, model files, environments or datasets.
@@ -55,17 +55,21 @@ needed for missing work.
 | Component | Responsibility |
 | --- | --- |
 | [Framework Adapt](../skills/framework-adapt/SKILL.md) | Prepare or adapt native environments and workload execution |
-| [Precision Compare](../skills/precision-compare/SKILL.md) | Collect, validate and compare observations using shared tools |
+| [Precision Compare](../skills/precision-compare/SKILL.md) | Collect, validate and compare observations using shared tools and built-in `scripts/adapters/` |
 | [Precision Repair](../skills/precision-repair/SKILL.md) | Diagnose confirmed correctness concerns, patch and verify the original workload |
+| [Operator Optimize](../skills/operator-optimize/SKILL.md) | Measure FP64-targeted config, backend and kernel variants (optional `cannbot` on Ascend) |
 | [Inference recipe](../skills/precision-compare/references/inference.md) | Token alignment, raw distributions and cached execution |
 | [SFT recipe](../skills/precision-compare/references/sft.md) | Full/LoRA state, native reductions and training stages |
 | [RL recipe](../skills/precision-compare/references/rl.md) | Fixed trajectories, objective dependencies and actor/critic updates |
-| [Comparison rules](../skills/precision-compare/references/comparison.md) | Metrics, coordinates, interfaces, execution and evidence tools |
+| [Diffusion recipe](../skills/precision-compare/references/diffusion.md) | Frozen-noise DiT steps, final latents, and `compare_media.py` pixel/frame metrics (`nb-diffusion-v1`) |
+| [CPU reference guide](../skills/precision-compare/references/cpu-reference.md) | Single-accelerator vs. deterministic CPU FP64/FP32 RAM planning (`tools/cpu_reference.py`) |
+| [Acceptance rules](../skills/precision-compare/references/acceptance.md) | Fixed `nb-default-v1` and `nb-diffusion-v1` profiles and repair completion identity |
+| [Comparison rules](../skills/precision-compare/references/comparison.md) | Metrics, coordinates, interfaces, execution and evidence tools (`tools/bootstrap_case.py`, `check_env_parity.py`, `recipe_lookup.py`, `summarize_log.py`) |
 | [Internal capture guide](../skills/precision-compare/references/layerwise.md) | Bounded observation plans, msProbe and collector transparency |
 
 This plan evaluates existing native implementations. When diagnosis localizes
-an operator outside its FP64 bound, `operator-optimize` measures configuration,
-backend and kernel variants; that work is outside this plan.
+an operator outside its FP64 bound, [Operator Optimize](../skills/operator-optimize/SKILL.md)
+measures configuration, backend and kernel variants; that work is outside this plan.
 
 ## 2 Define what complete means
 
@@ -636,15 +640,16 @@ python -B skills/precision-compare/scripts/compare_tensors.py --mode nonfinite -
 ```
 
 Use `query_distributions.py` for source-side distribution queries and
-`tensor_artifacts.py` for logical shard mappings. Use `workflow.py` for a resolved
-dependency plan. Its `status` operation inspects reuse; `run` can execute missing
-native work and must stay within authorization. Case-owned adapters supply
-scheduling, native capture and semantic mappings. These tasks are not all
-implemented by one generic command.
+`tensor_artifacts.py` for logical shard mappings. Use `workflow.py` (`init`, `bind`,
+`status`, `run`, `watch`, or `tools/workflow_controller.py` for detached runs) for a
+resolved dependency plan; `run` executes missing native work and must stay within
+authorization. Case-owned adapters supply scheduling, native capture and semantic
+mappings. These tasks are not all implemented by one generic command.
 
 Comparator exit 0 means metrics were computed. Judge them with
-`acceptance.py`: the frozen user criterion when one is agreed, otherwise the
-versioned default profile `nb-default-v1`, and record which profile was used.
+`acceptance.py` using the frozen versioned profile (`nb-default-v1` for LLM/SFT/RL,
+or `nb-diffusion-v1` with `compare_media.py` for diffusion/video; users never set
+custom thresholds), and record which profile was used.
 Software verification tolerances are not model acceptance tolerances.
 
 ## 14 Deliverables and release gate
@@ -682,7 +687,7 @@ The report contains:
    original-workload impact and reserved-input validation clearly distinguished.
 5. Precision, task-quality and performance effects of each evaluated policy,
    including failed, slower and non-improving outcomes.
-6. Numerical acceptance verdict with its profile (user or `nb-default-v1`),
+6. Numerical acceptance verdict with its frozen profile (`nb-default-v1` or `nb-diffusion-v1`),
    limitations, immutable evidence and replay scope.
 
 **Release gate:** all required applicable cells for the selected profiles are
@@ -698,7 +703,9 @@ receipts; owned active jobs/processes; resource usage and remaining authorizatio
 artifact availability; blockers; and the first safe next action. Include private
 connection references, never secrets. A next agent should not need this chat.
 
-For public history, follow [the site instructions](../community/site/README.md). Publish
+For public submission and catalog rules, follow [publication.md](publication.md),
+[community-storage.md](community-storage.md), [MCP contribution](../community/README.md#mcp-contribution),
+and the [community record guide](../skills/precision-compare/references/community-records.md). Publish
 allowlisted summaries, coverage and immutable evidence; keep traces, full datasets,
 connection details and credentials private. Do not create Repairs entries for
 unattributed numerical differences or diagnostic policy candidates.

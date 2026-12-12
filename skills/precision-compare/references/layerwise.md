@@ -8,7 +8,7 @@ Run [capture_boundaries.py](../scripts/capture_boundaries.py) on both sides (ide
 
 1. **Screen**: Capture block boundaries (`default_boundaries(model)`) on a shared token subset (`valid_tokens(mask, limit=64)`) with `inventory=True` on the first run. Token subsets keep capture cheap while preserving per-token cosine.
 2. **Measure repeat noise**: Repeat capture once on one side and pass it as `--noise-a` to filter out run-to-run variance.
-3. **Rank & refine**: Run `localize.py --side-a A.npz --side-b B.npz --order A.json`, then capture the child modules listed in `next.capture` on both sides (batch multiple candidate intervals into one run).
+3. **Rank & refine**: Run `python ../../precision-repair/scripts/localize.py --side-a A.npz --side-b B.npz --order A.json [--noise-a A-repeat.npz] --output localize.json`, then capture the child modules listed in `next.capture` on both sides (batch multiple candidate intervals into one run).
 4. **Replay the leaf**: Capture the leaf call (`save_calls=[path]`) on both sides, run each side's module on both inputs via `replay_module` (plus CPU `dtype=torch.float64` reference) to build the [cross-replay spec](../../precision-repair/examples/causal-replay.md), or use `inject` inside the full model.
 
 **Capture rules:**

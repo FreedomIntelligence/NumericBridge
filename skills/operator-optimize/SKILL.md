@@ -34,7 +34,7 @@ Enter only after diagnosis localizes one operator and runs `precision-repair`'s 
    - **GPU**: Triton first; CUDA only if Triton cannot express it.
    - **Ascend NPU**: When `cannbot` is available (CLI/MCP/skill), optionally delegate via [cannbot_handoff.py](scripts/cannbot_handoff.py) ([guide](references/backends.md#optional-cannbot-interface-ascend-npu)); otherwise write `triton-ascend`, Ascend C, or `torch_npu` custom op.
    - Match the model's reference semantics (reduction dtype, rounding point, epsilon placement, weight offset); higher-than-reference precision is a separate variant.
-4. **Measure rigorously**: Screen on captured operands; benchmark kept variants + baseline on captured, random, and edge shapes with ≥2 real repeats and paired timings on the same host/session (no offline proxies or duplicated outputs). Omit `bound` to inherit diagnosis's computed bound unless justified.
+4. **Measure rigorously**: Screen on captured operands; benchmark kept variants + baseline on captured, random, and edge shapes with ≥2 real repeats and paired timings on the same host/session (no offline proxies or duplicated outputs). Omit `bound` in `kernel_check.py` to use the same default $c \cdot u(\text{dtype}) \cdot \sqrt{\text{reduction}}$ formula as `operator_verdict.py`; pass an explicit `bound` when diagnosis used a custom bound or justified override.
 5. **Iterate within budget**: Stay within `operator_optimize.max_attempts` and granted accelerator hours; keep every attempt's source, spec, and report.
 6. **Verify end to end**: Load each kept variant into the original native workload and report acceptance metrics, FP64/FP32 distance (if available), throughput/step time, TTFT/TPOT (serving), peak memory, and non-regression.
 
@@ -57,10 +57,10 @@ Package with [operator_optimization.py](../precision-compare/scripts/operator_op
 
 | Field / status | Requirement |
 |---|---|
-| `result/optimize/operator/` | Save handoff, source, spec, report, timing, and native results; log attempts in `diagnosis.json`. |
-| `open.json` | Record `issue`, `round_status`, `entry`, `remaining_distance` (`relative_rmse`, `bound`, `excess`), `variants_not_yet_tried`, `next_step`. Link `slow_fix.report` and `reproduce.kernel_check` if measured. |
+| `result/optimize/<operator>/` | Save handoff, source, spec, report, timing, and native results; log attempts in `diagnosis.json`. |
+| `open.json` vs. `handoff.json` | Put `round_status`, `remaining_distance` (`relative_rmse`, `bound`, `excess`), `variants_not_yet_tried`, and `next_step` in `open.json`; update `slow_fix.report` and `reproduce.kernel_check` in `handoff.json` (`operator_optimization.py scaffold` reads `issue`, `entry`, `slow_fix`, and `reproduce` exclusively from `handoff.json`). |
 | `handoff_open` | Use when coverage, timing, or end-to-end results are missing; keep measurements and name the next missing check. |
-| `round_delivered` | Use when required measurements exist; include baseline + kept changes with `end_to_end` (`status=measured`, `verdict`, `evidence`, numeric metrics). Never conflate measured failures with missing checks. |
+| `round_delivered` | Use when required measurements exist; include a slug `candidate_id` on every variant (including baseline), equal timing sample counts matching baseline, per-kept-change `end_to_end` (`status=measured`, `verdict`, `evidence`, numeric metrics), and a non-empty top-level `--end-to-end` round summary. Never conflate measured failures with missing checks. |
 | Drafts & delivery | Draft only verified source that improves toward reference and applies cleanly (mark unverified checks pending). Deliver current evidence immediately; original acceptance stays separate and server owns precision tiers/recommendations. |
 
 </delivery_contract>

@@ -10,16 +10,18 @@ For a new case, prefer `tools/bootstrap_case.py` to generate `request.json`,
 assembling boilerplate across multiple turns:
 
 ```sh
-python tools/bootstrap_case.py --case-dir CASE --model MODEL --framework FW \
+python -B -m tools.bootstrap_case --case-dir CASE --model MODEL --framework FW \
   --task inference --sides A,B --dtype bf16
 ```
 
-Always pass `--output FILE` to NumericBridge CLI tools so full JSON stays on disk
+*(For diffusion/video pass `--task inference --profile nb-diffusion-v1`; for single-side card-vs-CPU pass `--mode cpu-ref --sides A --cpu-dtype fp64|fp32`.)*
+
+Pass `--output FILE` to NumericBridge CLI tools that support it so full JSON stays on disk
 and stdout stays a compact one-line summary.
 
 ## Community lookup
 
-- Call `search_community` (`https://numericbridge.com/mcp`) or `scripts/community_search.py --output community-search.json` with public hardware, model, library, and task per stack.
+- Call `search_community` (`https://numericbridge.com/mcp`) with public hardware, model, library, and task (`inference`, `sft`, `rl`, or `diffusion`) per stack. If unavailable or empty, continue without fallback.
 - Record `community_lookup` in `case-state.json` and pass it to `triage.py --community` on diagnosis.
 - Past PASS does not transfer; use prior issues to prioritize checks.
 - If contribution is allowed and local contribution MCP is available, `check_contribution_catalog` may be called early without blocking local evaluation.
@@ -32,8 +34,8 @@ Methods: [framework adaptation](../../framework-adapt/SKILL.md), [pinned public 
 - Model, workspace, and output paths, runtime, and launch commands are environment-stage outputs, not required handoff inputs. Reuse matching caches, modules, and images in an isolated case directory without editing shared environments.
 - On Hugging Face connectivity failure (when public download is authorized), try `https://hf-mirror.com` (exact pinned revision) or ModelScope (verified mapped snapshot) and verify all required files against the official pinned manifest before loading.
 - For `vLLM` on 910C or B200, use `tools/native_vllm.py` and bind a node-local scratch directory for compiler temp/cache and IPC (never a shared filesystem).
-- **Mandatory cross-side parity check before capture**: write `environment_receipt.py` JSON per side and run `tools/check_env_parity.py --side-a env-a.json --side-b env-b.json --output parity.json`. Catch library version skew (`transformers`, `peft`, `accelerate`, `torch`, etc.), dirty checkouts, or checkpoint SHA mismatches before burning accelerator time.
-- **Single-side accelerator vs. CPU (`card-cpu` / `--mode cpu-ref`)**: run `tools/cpu_reference.py plan` first to choose `cpu-fp64` vs `cpu-fp32` safely within host RAM. Do **not** compile or port accelerator-only serving engines (`vLLM`, `vLLM-Ascend`, `SGLang`, `TensorRT-LLM`, `MindIE-LLM`) to CPU; run native PyTorch/Transformers/Diffusers eager CPU on identical weights and inputs and record the intentional backend difference.
+- **Mandatory cross-side parity check before capture**: write a strict `environment_receipt.py --include-source-state` receipt per side, plus a side parity JSON containing `framework`, `torch`, `libraries`, `source_state`, and `checkpoint_sha256`, and run `python -B -m tools.check_env_parity --side-a env-a.json --side-b env-b.json --output parity.json`. Catch library version skew (`transformers`, `peft`, `accelerate`, `torch`, etc.), dirty checkouts, or checkpoint SHA mismatches before burning accelerator time.
+- **Single-side accelerator vs. CPU (`card-cpu` / `--mode cpu-ref`)**: run `python -B -m tools.cpu_reference plan` first to choose `cpu-fp64` vs `cpu-fp32` safely within host RAM. Do **not** compile or port accelerator-only serving engines (`vLLM`, `vLLM-Ascend`, `SGLang`, `TensorRT-LLM`, `MindIE-LLM`) to CPU; run native PyTorch/Transformers/Diffusers eager CPU on identical weights and inputs and record the intentional backend difference.
 
 ## Run the comparison
 
@@ -41,7 +43,7 @@ Methods: [capture](../../precision-compare/SKILL.md#collect), [default batch](..
 
 - Prefer standard built-in adapters (`skills/precision-compare/scripts/adapters/transformers_capture.py`, `vllm_capture.py`, `diffusion_capture.py`) when applicable rather than rewriting capture scripts from scratch.
 - Run independent A/B captures concurrently (`workflow.py run --jobs 2`). Bind same-side repeats to primary reports with `--noise-for` (skip repeat capture on deterministic CPU reference).
-- Pass `--dtype` as the accelerator compute dtype (`bf16`/`fp16`/`fp32`), `--profile nb-default-v1` (or `nb-diffusion-v1` for diffusion/video), `--execution-mode stock|patched|operator_policy` (with `--side-modifications` whenever non-stock), and `--exact-report`.
+- Pass `--sides A B`, `--dtype` as the accelerator compute dtype (`bf16`/`fp16`/`fp32`), `--profile nb-default-v1` (or `nb-diffusion-v1` for diffusion/video), `--execution-mode stock|patched|operator_policy` (`patched` requires `tested_identity.change_sha256`; `operator_policy` requires `--side-modifications` or `change_sha256`), `--exact-report`, `--tested-identity`, and `--output acceptance.json`.
 - When `completion_goal` is set, freeze `request.original_contract` (`workload_sha256`, `base_sha256`, `criterion_sha256`) before formal capture and embed `tested_identity` from the unchanged baseline onward.
 - For cross-host inference evidence, use the minimal exchange protocol (only top-100 ID inventories go to the peer; raw logs and full rows stay in place).
 - Routing after acceptance:

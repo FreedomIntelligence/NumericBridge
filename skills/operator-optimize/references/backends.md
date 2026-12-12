@@ -20,9 +20,9 @@ Like `msprobe` for layerwise capture, `cannbot` is an optional Ascend kernel opt
 | GPU (CUDA / Triton) | Direct Triton or CUDA extension |
 
 **Delegation flow:**
-1. Export a bounded request from `handoff.json` (`cannbot_handoff.py plan`) carrying exact shapes, operand SHA-256s, FP64 reference semantics, precision bound, and attempt budget.
+1. Export a bounded request from `handoff.json` (`python scripts/cannbot_handoff.py plan --handoff handoff.json --output-dir DIR [--bound X] [--max-attempts N] --output cannbot-request.json`), passing `--bound` explicitly from `operator-verdict.json` (since `handoff.json` does not carry `bound`) so `cannbot` receives exact shapes, operand SHA-256s, FP64 reference semantics, precision bound, and attempt budget.
 2. Run `cannbot` strictly inside the case-private directory; never modify shared images or system CANN toolchains.
-3. Convert `candidates.json` into a `kernel_check.py` spec (`cannbot_handoff.py ingest`) and run `kernel_check.py` + native end-to-end checks. Self-reported `cannbot` scores never replace NumericBridge verification.
+3. Convert `candidates.json` into a `kernel_check.py` spec (`python scripts/cannbot_handoff.py ingest --request REQ --candidates CAND --base-spec SPEC --output OUT`), replace any `cannbot`-reported `timing_ms` with fresh interleaved same-session timings matching baseline's sample count, and run `kernel_check.py` + native end-to-end checks. Self-reported `cannbot` scores never replace NumericBridge verification.
 
 ## Rules
 
@@ -34,7 +34,7 @@ Like `msprobe` for layerwise capture, `cannbot` is an optional Ascend kernel opt
 
 ## Timing
 
-- **Operator timing**: Run on original hardware and shapes, sync device before reading the clock, discard warmup iterations, interleave variants in one session, and pass raw per-iteration samples to `kernel_check.py`.
-- **Metadata**: Record shareable `host`/`session` IDs (no connection details), device, driver, toolkit, framework versions, and `timing.conditions.warmup`.
+- **Operator timing**: Run on original hardware and shapes, sync device before reading the clock, discard warmup iterations, interleave variants in one session with equal sample counts per variant, and pass raw per-iteration samples to `kernel_check.py`.
+- **Metadata**: Record shareable `host`/`session` IDs (no connection details), device, driver, toolkit, framework versions, and non-negative integer `timing.conditions.warmup`.
 - **Repeats & coverage**: Save each independent repeat to its own output path (never reuse paths/aliases; the checker uses the worst error across repeats). Measure any slow fix on **every** compared shape (partial overlap is insufficient).
 - **End-to-end**: Pair speed (tokens/s or step time, TTFT/TPOT for serving) and peak memory on the original workload against a same-host baseline.

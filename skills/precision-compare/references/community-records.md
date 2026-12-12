@@ -6,9 +6,9 @@ Archive **measurements**, never raw outputs. Follow [the contribution workflow](
 
 | Record type | Required content |
 |---|---|
-| **Evaluation** (including PASS) | Model revision, workload, concise platform hardware names (put SKU/memory/PCI IDs in `settings`), library versions/settings, `execution_mode` (`stock`, `patched`, or `operator_policy`), structured `baseline` (`fail`/`noise_limited` with metrics, or `not_run` with reason) whenever `execution_mode != "stock"`, summary metrics + units, actual/expected coverage, criterion, and verdict. No defect → submit evaluation alone. |
-| **Issue** | Measured setup, trigger, expected/observed behavior, and classification. Every `confirmed-defect` requires either a matching `patch_candidate` or an explicit `contribution_decision` (`fixed_upstream` + `fixed_in`, or `record_only` + `reason`). |
-| **Patch** | Official upstream library/framework repo and real maintained branch (**never** `FreedomIntelligence/NumericBridge`, `NumericBridge-admin`, `NumericBridge-site`, a personal fork, or an invented backport branch; case-local `operator_policy` workarounds belong in the evaluation record, not a PR draft) + at least one measured `{id, before, after, unit}` pair under the identical workload, config, and metric definition (e.g., numerical error, failed runs, or completion rate). |
+| **Evaluation** (including PASS) | Model revision, workload, concise platform hardware names (put SKU/memory/PCI IDs in `settings`), library versions/settings, `execution_mode` (`stock`, `patched`, or `operator_policy`), structured `baseline` (`fail`/`noise_limited` with `summary` + metrics, or `not_run` with `summary`) whenever `execution_mode != "stock"`, summary metrics + units, actual/expected coverage, criterion, and verdict. No defect → submit evaluation alone. |
+| **Issue** | Measured setup, trigger, expected/observed behavior, and classification. Every `confirmed-defect` requires either a matching `patch_candidate` or an explicit `contribution_decision` (`fixed_upstream` + `fixed_in` + `reason`, or `record_only` + `reason`). |
+| **Patch** | Official upstream library/framework repo and real maintained branch (**never** `FreedomIntelligence/NumericBridge`, `NumericBridge-admin`, `NumericBridge-site`, a personal fork, a Git version tag, or an invented backport branch; case-local `operator_policy` workarounds belong in the evaluation record, not a PR draft) + at least one measured `{id, before, after, unit}` pair under the identical workload, config, and metric definition (e.g., numerical error, failed runs, or completion rate). |
 
 **Patch evidence rules:**
 - Include a focused red/green result, coverage, exact tested base, diff digest, and scope label (`operator`, `component`, or `end-to-end`).
@@ -17,10 +17,10 @@ Archive **measurements**, never raw outputs. Follow [the contribution workflow](
 
 ## Prepare and inspect
 
-1. Build catalog records with `prepare_contribution`.
-2. For patches, inspect the upstream template via `inspect_upstream_pr_template`:
-   - Trusted local upstream clone configured → follow its slot order and leave unrun checks pending.
-   - No local clone configured → `prepare_contribution` emits an `unverified_default` 4-section PR draft for maintainer review.
+1. For patches, inspect the upstream template first via `inspect_upstream_pr_template({target})`:
+   - Trusted local upstream clone configured in `--upstream-registry` → map its `slots` via `template_slots` and leave unrun checks pending.
+   - No local clone configured → `prepare_contribution` renders an `unverified_default` 4-section PR draft for maintainer review.
+2. Build catalog records with `prepare_contribution`.
 3. Visibility split: only maintainers receive the diff and PR draft (`preview.review_evidence`); only `preview.additions` is eligible for publication.
 
 ## Operator variants

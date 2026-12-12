@@ -19,7 +19,7 @@ python -B -m tools.record_run \
 - **Merge semantics**: Base order, metadata, and `updated_at` remain intact. New IDs append in source order; identical records deduplicate while tracking every source. Conflicting content for an existing ID exits with code `2` and writes no candidate. Missing/duplicate IDs, duplicate JSON keys, schema mismatches, and non-finite numbers are rejected.
 - **`audit.json` bounds**: Pins input SHA-256s and flags missing/escaping paths, unresolved URLs, private archive provenance, unverified archive revision reachability, files > `50 MiB`, unreviewed archives, and selected runtime IDs (text scan capped at `8 MiB`/file; archives hashed without unpacking). **Not a privacy or validity certification**—manually review every addition, including shared evidence.
 - **Sanitization & provenance**: Publish derived stats/sanitized reports under new paths when raw files hold private details. Keep original records immutable (never rewrite partial runs as completed or swap historical archive links). Hardware display aliases belong in presentation mappings, not mutated source bytes. Compare results never establish Repair causality; preserve unknown acceptance.
-- **Pre-proposal gate**: Run history, differences, and immutability validators, the public unit suite, and `python -B -m scripts validate`. Frontend integration is separate.
+- **Pre-proposal gate**: Validate staged `$SITE` with `python -B -m community.records validate --site "$SITE"`, `python -B -m scripts export-search --check --site "$SITE"`, and `python -B -m community.catalog_store promote --dry-run` (plus `python -B -m scripts validate` and the tracked `scripts/test_*.py` / `community/test_*.py` unit suites). Frontend integration is separate.
 
 ## Statistics-only evidence
 

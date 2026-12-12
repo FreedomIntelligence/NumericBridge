@@ -4,8 +4,9 @@ Judge every formal comparison with [acceptance.py](../scripts/acceptance.py) (`n
 
 ```sh
 python scripts/acceptance.py --report scores.json --exact-report exact.json \
-  --noise-for scores.json repeat-scores.json --sides A B \
-  --dtype bf16 --output acceptance.json
+  --noise-for scores.json repeat-scores.json --sides A B --dtype bf16 \
+  --execution-mode stock [--side-modifications mods.json] \
+  [--tested-identity tested-identity.json] --output acceptance.json
 ```
 
 | Verdict | Meaning | Route |
@@ -26,8 +27,9 @@ python scripts/acceptance.py --report scores.json --exact-report exact.json \
    - `base_sha256`: hash of pinned base runtime/code before candidate changes.
    - `change_sha256`: hash of exact patch bytes or immutable change manifest (`null` for unchanged stock run).
    - Never attach a new identity to old metrics; rerun on every change.
-2. **Freeze `original_contract` in `request.json` before formal capture** (required whenever `completion_goal` is set): record `workload_sha256`, `base_sha256`, and `criterion_sha256` from `acceptance.py --criterion-only --dtype DTYPE --optimizer OPTIMIZER`. Never backfill digests from a candidate to alter the original target.
-3. **Link evidence cleanly**: In the final candidate entry, record `base_sha256` + `patch_sha256`/`change_sha256`, cite the same acceptance JSON in `original.evidence` and `original_workload.evidence`, and preserve the unchanged baseline report (or `baseline.native_failure` with `verdict: not_run` and failure/repro links).
+2. **Declare execution mode & side modifications**: Pass `--execution-mode stock|patched|operator_policy` (cross-checked against `tested_identity.change_sha256`: `stock` requires `change_sha256: null`; `patched` requires a non-null `change_sha256`; `operator_policy` requires `--side-modifications PATH` or a non-null `change_sha256`).
+3. **Freeze `original_contract` in `request.json` before formal capture** (required whenever `completion_goal` is set): record `workload_sha256`, `base_sha256`, and `criterion_sha256` from `acceptance.py --criterion-only [--profile nb-default-v1|nb-diffusion-v1] --dtype DTYPE --optimizer OPTIMIZER`. Never backfill digests from a candidate to alter the original target.
+4. **Link evidence cleanly**: In the final candidate entry, record `base_sha256` + `patch_sha256`/`change_sha256`, cite the same acceptance JSON in `original.evidence` and `original_workload.evidence`, and preserve the unchanged `original.baseline` report (or `original.baseline.native_failure` with `verdict: not_run` and failure/repro links).
 
 ## Default limits (BF16, same checkpoint)
 
@@ -60,7 +62,7 @@ Use `--profile nb-diffusion-v1` ([diffusion.md](diffusion.md)) for DiT / diffusi
 | Frame PSNR mean (dB) | `scalar-metrics` | ≥ 30 | ≥ 38 |
 | Video temporal diff cosine | `scalar-metrics` | ≥ 0.95 | ≥ 0.99 |
 
-- Pass `--dtype` as the lower-precision compute dtype (`fp32` selects `FP32_LIMITS`; `fp16` uses BF16 limits). Pass `compare_arrays`/`compare_trees` reports via `--array-report STAGE PATH`.
+- Pass `--dtype` as the lower-precision compute dtype (`fp32` selects `FP32_LIMITS`; `fp16` uses BF16 limits). Pass `compare_arrays` (`array_compare.py --metrics`) reports—or the extracted `numeric` sub-report of `compare_trees`—via `--array-report STAGE PATH`.
 - Quantized paths (FP8, INT8, weight-only) are outside these profiles: report measured metrics and coverage without claiming a formal pass.
 - Norm ratios catch scaling/denominator bugs missed by cosine; pair Adam-family update cosine with per-side optimizer recomputation.
 
@@ -77,7 +79,7 @@ Pass task-required exact invariants (tokens, positions, masks, rule rewards, val
 
 ## Agreement and accuracy
 
-Acceptance profiles judge **A vs. B agreement**, not ground-truth accuracy (moving one side closer to FP64 can widen the A/B gap if prior errors cancelled). Report per-operator accuracy separately via `operator_verdict.py` (RMSE and max error of A and B vs. FP64 on identical captured operands, before and after patching):
+Acceptance profiles judge **A vs. B agreement**, not ground-truth accuracy (moving one side closer to FP64 can widen the A/B gap if prior errors cancelled). Report per-operator accuracy separately via [operator_verdict.py](../../precision-repair/scripts/operator_verdict.py) (relative RMSE and relative max error of A and B vs. FP64 on identical captured operands, before and after patching):
 
 | A vs. FP64 | B vs. FP64 | Reading |
 |---|---|---|

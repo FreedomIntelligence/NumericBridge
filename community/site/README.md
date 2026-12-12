@@ -39,6 +39,8 @@ python -m http.server 8000 --bind 127.0.0.1 --directory "$work/site"
 | `index.html#/compare` | Hardware platform comparison across measured targets |
 | `index.html#/upstream` | Upstream PR/MR tracking with live GitHub status sync and Side Peek details |
 | `index.html#/list` | Historical measurement list and record links |
+| `index.html#/acknowledgments` | Public contributor acknowledgments |
+| `paper.html` | Measured reports, figures, and source record links |
 | `quickstart.html` | Interactive Quick Start & agent prompt generator |
 | `submit.html` | Local preview and confirmed browser upload for anonymous drafts |
 | `archive.html` | Evaluation, repair, and measurement archives |
@@ -48,7 +50,7 @@ Opening `#/cases` without filters displays an example; reset clears filters; que
 
 ## Shared data
 
-- **Authoritative JSON**: `data/evaluations.json`, `data/repairs.json` (measurements/configs), `data/relations.json` (cases/issues/solutions/verifications), `data/upstream.json` (upstream PRs + append-only events), and `content` / `data/content.json` (bilingual titles/summaries). See [record model](../records/README.md).
+- **Authoritative JSON**: `data/evaluations.json`, `data/repairs.json`, `data/differences.json` (measurements/configs/diffs), `data/relations.json` (cases/issues/solutions/verifications), `data/upstream.json` (upstream PRs + append-only events), `content` / `data/content.json` (bilingual titles/summaries), plus optional `data/acknowledgments.json` and `data/frameworks.json`. See [record model](../records/README.md).
 - **Derived projections**: `board-data.js` computes board aggregates at load; `community.records.search` compiles `data/search-index.json` (shared by browser `search.js` and standalone Skill search). Refresh in the **staged** catalog before promoting:
   ```sh
   python -B -m scripts export-search --site "$STAGED_SITE" --refresh
@@ -60,7 +62,7 @@ Opening `#/cases` without filters displays an example; reset clears filters; que
 
 - **Left filter panel**: Hardware, model, workload-grouped frameworks (SFT / inference / RL; selecting a framework scopes workload and versions; 3 rows per group + shared overflow drawer), and optional version. Inline choices sort by record count; `"…"` opens full inventory + custom targets; Example loads an eligible configuration.
 - **Right panel**: Recommended configuration + ranked issues (including v5 comparison-backed issues and solutions with tested versions and verification outcomes). Empty queries return cleanly so agents continue their workflow; report-only records stay accessible in reports/archive.
-- **Recommendation & alias rules**: Recommendations require pinned versions, coverage, acceptance, and solution→issue + verification→workload links. Hardware aliases normalize `H20Z → H200`, `B20Z → B200`, and `910_9382 → Ascend 910C` while keeping device counts/settings intact.
+- **Recommendation & alias rules**: Recommendations require pinned versions, coverage, acceptance, and solution→issue + verification→workload links. Search-index hardware aliases normalize `H20Z → NVIDIA H200`, `B20Z → NVIDIA B200`, and `910_9382 → Ascend 910C` while keeping device counts/settings intact.
 
 ## Maintenance
 

@@ -63,18 +63,20 @@ python3 -B -m community.catalog_store rollback --generation release-2 --dry-run
 - Historical evidence, reports, and non-appendable data stay byte-identical at their original paths.
 - Appendable collections (`evaluations`, `repairs`, `library_groups`, `relations`, survey rows/sources/branches, `upstream` events/contributions, public credit, descriptions, annotation maps) may only grow—existing list order/indices and map entries cannot mutate.
 - Only supported release dates, derived survey counts, and `search-index.json` regenerate. Unrecognized metadata, live RSI snapshots, and standalone historical exports stay frozen.
-- Git history's pinned `H20Z → H200` exception does **not** apply to server promotion; the CLI intentionally has no force, delete, or throwaway-history mode.
+- Git history's automatic pinned `H20Z → H200` ledger does **not** apply automatically to server promotion (explicit per-ID flags below are required); the CLI intentionally has no force, delete, or throwaway-history mode.
 
-### Correct reviewed B20Z evaluation and case labels
+### Correct reviewed H20Z and B20Z display labels
 
 Prepare the candidate with updated rows in `evaluations.json` (and `relations.json` if needed), refresh `search-index.json`, and explicitly pass every reviewed ID to `promote` (repeatable flags):
 
 ```sh
 python3 -B -m community.catalog_store promote --generation release-3 \
   --expect-current release-2 --site "$SITE" --source-revision "$REVISION" \
-  --b200-evaluation eval-one --b200-evaluation eval-two --b200-case case-one --dry-run
+  --h200-evaluation eval-one --h200-entity case-one \
+  --b200-evaluation eval-two --b200-case case-two --dry-run
 ```
 
 - Every selected ID must already exist in `current` with ≥ 1 actual change.
-- Allowed diffs: standalone case-insensitive `B20Z → B200` in evaluation `title`, `content.title`, `differences`, and side `hardware`/`label` (preserving counts/separators like `2xB20Z → 2xB200`), and in case `details.request.hardware`.
+- **Explicit `H20Z → H200` flags (`--h200-evaluation ID`, `--h200-entity ID`)**: Scrub standalone case-insensitive `H20Z → H200` across public display fields of selected evaluations and relation entities while keeping identity, source, and pointer fields immutable (`community/records/hardware.py`).
+- **Explicit `B20Z → B200` flags (`--b200-evaluation ID`, `--b200-case ID`)**: Allow standalone case-insensitive `B20Z → B200` in evaluation `title`, `content.title`, `differences`, and side `hardware`/`label` (preserving counts/separators like `2xB20Z → 2xB200`), and in case `details.request.hardware`.
 - Duplicate IDs, newly appended rows, or any other mutation to existing rows are rejected; IDs, order, settings, measurements, provenance, evidence, and prior generations stay unchanged.

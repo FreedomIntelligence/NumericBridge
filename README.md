@@ -17,7 +17,7 @@
 
 <p align="center"><a href="#framework-overview">Overview</a> · <a href="#getting-started">Getting started</a> · <a href="#typical-cases">Typical cases</a> · <a href="#evaluation-and-repair-history">Results and repair history</a></p>
 
-NumericBridge helps compare, diagnose and repair numerical differences across inference, training and RL stacks. Confirm the setup, optionally look up community cases, then run the checks in your environment. Verify fixes on the original workload and share results with the community if you choose.
+NumericBridge helps compare, diagnose and repair numerical differences across inference, training, RL, and diffusion stacks. Confirm the setup, optionally look up community cases, then run the checks in your environment. Verify fixes on the original workload and share results with the community if you choose.
 
 ## Framework overview
 
@@ -52,11 +52,15 @@ For your workload, start with the [NumericBridge Skill](skills/numericbridge/SKI
 
 ## Workflow and skills
 
-The [workflow](skills/numericbridge/references/workflow.md) loads only the method it needs: [Framework Adapt](skills/framework-adapt/SKILL.md) for native setup, [Precision Compare](skills/precision-compare/SKILL.md) for measurement, [Precision Repair](skills/precision-repair/SKILL.md) for supported-path failures or numerical findings that warrant diagnosis, and [Operator Optimize](skills/operator-optimize/SKILL.md) for operators that diagnosis finds outside their FP64 bound, reporting each variant's precision and speed. Each stage reuses the confirmed request and evidence.
+The [workflow](skills/numericbridge/references/workflow.md) loads only the method needed for the current stage and reuses the confirmed request and evidence throughout:
+- [Framework Adapt](skills/framework-adapt/SKILL.md) — native environment setup and preflight
+- [Precision Compare](skills/precision-compare/SKILL.md) — capture, comparison, and fixed-profile acceptance
+- [Precision Repair](skills/precision-repair/SKILL.md) — triage, localization, repair, and original-workload verification
+- [Operator Optimize](skills/operator-optimize/SKILL.md) — FP64-targeted config, backend, and kernel optimization with paired timing
 
-Task recipes & profiles: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [Diffusion / Video (`nb-diffusion-v1`)](skills/precision-compare/references/acceptance.md) (with pure-NumPy `compare_media.py` SSIM/PSNR/temporal checks).
+Task recipes & profiles: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [Diffusion / Video](skills/precision-compare/references/diffusion.md) ([`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md), pure-NumPy `compare_media.py` SSIM/PSNR/temporal checks).
 
-Workflow accelerators (`v0.3.0`): one-shot case initialization (`tools/bootstrap_case.py`), pre-run environment parity gate (`tools/check_env_parity.py`), full-chain CPU reference protocol (`tools/cpu_reference.py`), `hardware × task × framework` standard capture recipes (`tools/recipe_lookup.py` + built-in `vllm`/`transformers`/`diffusion` adapters), log condensation (`tools/summarize_log.py`), and optional `cannbot` operator-optimization handoff (`skills/operator-optimize/scripts/cannbot_handoff.py`).
+Workflow accelerators (`v0.3.0`): one-shot case initialization (`tools/bootstrap_case.py`), pre-run environment parity gate (`tools/check_env_parity.py`), full-chain CPU reference protocol (`tools/cpu_reference.py`), `hardware × task × framework` standard capture recipes (`tools/recipe_lookup.py` + built-in adapters in `skills/precision-compare/scripts/adapters/`), and optional `cannbot` operator-optimization handoff (`skills/operator-optimize/scripts/cannbot_handoff.py`). Latest `main` additionally includes log condensation (`tools/summarize_log.py`) and lean stage playbooks (`skills/precision-repair/references/stage-*.md`).
 
 [Two-side automation](skills/precision-compare/references/automation.md) covers validated plans, bounded remote resume, native vLLM preflight on Ascend 910C and B200, and explicitly granted minimal inference evidence exchange. For a completed legacy case held at catalog validation, [recover its official preview](community/numeric-workflow-integration.md#recover-a-legacy-checkpoint) without reevaluating or submitting it.
 
@@ -73,7 +77,9 @@ Use the [community case library](https://numericbridge.com/#/cases) to select yo
 
 ## Contributing
 
-The contribution tool fetches and verifies the official catalog automatically. Contributors do not supply a catalog archive or checksum. Use `prepare_contribution` in the [community submission MCP](community/README.md#typed-contribution-input) to share tested results, verified issues or patch candidates. Include reproducible scope, outcomes and evidence. Keep original acceptance separate from a patch's focused regression. Only maintainers receive the full patch and upstream PR draft; they decide what to publish and whether to file upstream. [Community record guide](skills/precision-compare/references/community-records.md) · [Publication guidelines](docs/publication.md)
+The contribution tool fetches and verifies the official catalog automatically (contributors never supply a catalog archive or checksum). Use `prepare_contribution` in the [community submission MCP](community/README.md#typed-contribution-input) to share tested results, verified issues, or patch candidates with reproducible scope and evidence—keeping original acceptance separate from focused patch regressions.
+
+Only maintainers receive the full diff and upstream PR draft and decide what to publish or file upstream. [Community record guide](skills/precision-compare/references/community-records.md) · [Publication guidelines](docs/publication.md)
 
 [Community acknowledgments](https://numericbridge.com/#/acknowledgments) recognizes contributors to published cases.
 

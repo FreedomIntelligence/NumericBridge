@@ -1,10 +1,14 @@
-# Stage 3: Contribution Decisions & Audit
+# Phase 4: Contribution Decisions & Audit
 
 Load this reference before final delivery to assign ownership, upstream decisions, and pass `diagnosis_state.py audit`.
 
 ## Audit gate rules
 
-`diagnosis_state.py audit` rejects closing an upstream `library_defect` (`still_present` or `upstream.main=present`) as `record_only`/`no_action` and requires `--operator-verdict` for confirmed `numerical_policy` decisions. Pass `--case-dir` to verify draft, verdict and evidence files exist on disk.
+`diagnosis_state.py audit --state diagnosis.json --case-dir .` enforces:
+- A recorded conclusion (`diagnosis_state.py conclude --state diagnosis.json --classification CLASS --summary TEXT`) and one decision on every confirmed or blocked hypothesis.
+- Rejects closing an upstream `library_defect` (`still_present` or `upstream.main=present`) as `record_only`/`no_action`.
+- Requires `--repository OWNER/REPO` on `library_defect` and `numerical_policy` decisions, `--operator-verdict` on confirmed `numerical_policy` decisions, and `--fixed-in` / `--fixed-commit` (40-char lowercase SHA-1) on fixed-upstream reasons.
+- `--draft` must point to a **non-empty file path** (not a directory); `--case-dir .` verifies draft, verdict, and evidence files exist on disk.
 
 ## Ownership & decision matrix
 
@@ -17,7 +21,7 @@ Load this reference before final delivery to assign ownership, upstream decision
   - Present on `main` → `pr_draft_main`.
   - Fixed on `main` but present on the pinned ref → **default to `record_only`
     (`reason=fixed_upstream_no_target`) with `fixed_in`/`fixed_commit`** (and
-    `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` in
+    `contribution_decision={"decision": "fixed_upstream", "fixed_in": "...", "reason": "..."}` in
     typed intake, with no upstream PR draft).
   - Use `backport_draft` **only** when an active maintained upstream release
     branch (`ref_kind="branch"`, `pr_target_eligible=true` in
@@ -26,16 +30,11 @@ Load this reference before final delivery to assign ownership, upstream decision
     confirmed AND an explicit `--upgrade-blocker` is recorded.
   - Environment, adapter or matching-reference results → `record_only`;
     nothing to share → `no_action`.
-- **Numerical policy** is decided by the reference first: when the model's
-  reference implementation keeps higher precision than the library and the patch
-  moves the operator closer to FP64, the decision is a draft with
-  `reference_semantics`; the end-to-end change goes into the draft as a
-  secondary result and does not veto it. An operator confirmed outside its FP64
-  bound gets a draft on that evidence alone; whether the original case passes
-  acceptance does not decide it. `benefit_measured` covers a patch closer
-  to FP64 without a reference preference. `matches_reference` or
-  `no_measured_benefit` (record only) apply only when the reference does not keep
-  higher precision.
+- **Numerical policy** (reference semantics first):
+  - Reference keeps higher precision than the library + patch moves operator closer to FP64 → draft with `reference_semantics` (end-to-end delta is recorded as secondary evidence and does not veto the draft).
+  - Operator confirmed outside its FP64 bound → draft on that evidence alone (independent of original-case acceptance).
+  - Closer to FP64 without a reference preference → `benefit_measured`.
+  - `matches_reference` or `no_measured_benefit` (`record_only`) apply **only** when the reference does not keep higher precision.
 - Decide each issue from its current evidence and these rules; re-derive a
   decision carried over from an earlier session instead of copying it. Treat
   issues with the same evidence pattern the same way.

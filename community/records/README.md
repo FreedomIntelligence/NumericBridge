@@ -32,7 +32,7 @@ All commands accept `--site DIRECTORY`; read commands accept `--output NEW_JSON`
 
 ### Public content
 
-Attach `content` on new evaluations/repairs (or `details.content` on lifecycle entities) with required localized `title` (≤ 120 chars/lang), optional `summary` (≤ 400 chars/lang), and optional `workflows` (supports `zh` and/or `en`; one language suffices):
+Attach `content` on new evaluations/repairs (or `details.content` on lifecycle entities) with required localized `title` (≤ 120 chars/lang, `zh` and/or `en`, one language suffices), optional localized `summary` (≤ 400 chars/lang), and optional `workflows` (list of distinct task names: `inference`, `sft`, `rl`, `diffusion`):
 
 ```json
 {
@@ -62,33 +62,35 @@ For historical records, add the entry to `data/content.json` (keeps editorial ed
 
 ```python
 from community.records.catalog import Catalog
-catalog = Catalog('community/site')
+catalog = Catalog('/path/to/reviewed/catalog/site')
 result = catalog.search({'hardware': '910_9382', 'model': 'Qwen3', 'model_size': '0.6B',
                          'library': 'ms_swift', 'task': 'rl'}, limit=10)
 ```
 
-- **Query keys**: `hardware`, `model` (model group like `Qwen3 Dense` / `Qwen3 MoE` for browsing, or exact checkpoint for recommendations), `library` (framework under test / repair target; full stack stays in `libraries`; legacy `cases` searches full env), plus optional `model_size`, `task`, `version`, `--query`, `--limit`, `--offset`, `--allow-alternatives`, `--include-workflows`.
-- **Alias normalization**: Indexes normalize `H20Z → H200`, `B20Z → B200`, and `910_9382 → Ascend 910C` while keeping device counts and execution settings on the config; unknown names remain searchable verbatim.
+- **Query keys & options**:
+  - Query dict keys: `hardware`, `model` (model group like `Qwen3 Dense` / `Qwen3 MoE` for browsing, or exact checkpoint for recommendations), `library` (framework under test / repair target; full stack stays in `libraries`; legacy `cases` searches full env), `model_size` (requires `model`), `task` (`inference|sft|rl|diffusion`), `version` (requires `library`), and `query`.
+  - Search kwargs / CLI flags: `limit` (`--limit`), `offset` (`--offset`), `related_limit` (`--related-limit`), `allow_alternatives` (`--allow-alternatives`), `include_workflows` (`--include-workflows`).
+- **Alias normalization**: The search index normalizes `H20Z → NVIDIA H200`, `B20Z → NVIDIA B200`, and `910_9382 → Ascend 910C` while keeping device counts and execution settings on the config; unknown names remain searchable verbatim.
 - **Framework tagging**: List evaluated frameworks in `frameworks` (subset of `libraries`; omit for reference-only sides). Historical sides use `data/frameworks.json` (`null` = all sides; `repairs` map lists tested frameworks without blaming cause).
 - **Response & recommendations**: Returns normalized input, matches (cases/issues/solutions), recommendations, `recommendation_gaps` codes, `alternatives` (same hardware/model/size/library/task on other versions), and source IDs. Empty match → proceed with normal workflow.
   - Recommendation eligibility requires exact checkpoint, pinned versions, measured coverage, acceptance, and verification links (solutions expose `issue_ids` and `verification_ids`).
   - `recommendation_eligible: false` keeps an evaluation searchable as report-only (`recommendation_gaps` includes `report-only`, excluded from recommendations/alternatives; `true` never overrides other gates).
-- **Model metadata & archives**: Populate `model.architecture` and `model.size` (`0.5B`, decimal count, or `tiny` for miniature fixtures). If public evidence exists without a separate replay archive, set `archive: null`.
+- **Model metadata & archives**: Populate `model.architecture` and `model.size` (`0.5B` scale, integer parameter count, `tiny` for miniature fixtures, or `unknown`). If public evidence exists without a separate replay archive, set `archive: null`.
 - **Standalone tool & index refresh**: [tools/community_search.py](../../tools/community_search.py) (`--request JSON`, `--index FILE_OR_HTTPS_URL`, `--sha256 HASH`) is bundled into exported Compare skills. Refresh and verify `data/search-index.json` after record/content updates (observation dates stay unchanged on editorial edits):
   ```sh
-  python -B -m scripts export-search --refresh
-  python -B -m scripts export-search --check
+  python -B -m scripts export-search --site "$SITE" --refresh
+  python -B -m scripts export-search --site "$SITE" --check
   ```
 
 ## Relationships
 
-Lifecycle entities (`id`, `kind`, `scope`, `evidence`, optional `details` with `title`, `sources`, optional `content`, `limitations`):
+Lifecycle entities (`id`, `kind`, `scope`, `evidence`, `details` — required on `case`, optional on others — with `title`, `sources`, optional `content`, `limitations`):
 
 | Kind | Additional fields / enum values |
 |---|---|
 | `case` | `request` (`hardware`, `model`, `framework`, `task`, `goal`); optional `category` (`precision-evaluation`, `repair-investigation`, `workflow-benchmark`) |
 | `issue` | `classification`: `confirmed-defect` / `numerical-discrepancy` / `unconfirmed-hypothesis` |
-| `candidate` (storage name for solution) | `solution_type` (`patch`, `backport`, `upgrade`, `configuration`, `numerical-policy`), `target` (`library`, `version`, `commit`), `applicability`, `evidence_level` (`runtime-tested-in-scope`, `source-inspected`), `decision` (`selected-for-further-study`, `not-selected`, `not-recorded`) |
+| `candidate` (storage name for solution) | `solution_type` (`patch`, `backport`, `upgrade`, `configuration`, `numerical-policy`), `target` (`library`, `version`, `commit`), `applicability`, `evidence_level` (`runtime-tested-in-scope`, `source-inspected`), `decision` (`selected-for-further-study`, `not-selected`, `not-recorded`), optional `upstream` (`affected`, `fixed_in`, `fixed_commit`, `upgrade_blocker`, `refs`) |
 | `verification` | `method` (`native-runtime`, `retained-measurements`), `outcome` (`scoped-checks-passed`, `partial`, `mixed-results`, `not-adopted`), `acceptance` source ref |
 | `workload` / `investigation` | Base fields only |
 

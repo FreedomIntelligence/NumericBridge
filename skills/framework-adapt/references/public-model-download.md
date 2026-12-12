@@ -11,7 +11,7 @@ Acquire weights independently on each authorized runner. Always check approved l
 
 ## 2. Per-command mirror download (Hugging Face CLI)
 
-Use a private case cache and strip all tokens:
+Use a private case cache and strip all tokens (`hf download` requires `huggingface_hub >= 0.34`; older images use `huggingface-cli download`):
 
 ```sh
 env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HF_TOKEN_PATH \
@@ -32,4 +32,4 @@ env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HF_TOKEN_PATH \
    - Config, tokenizer, index files: official Git blob identity or trusted content hashes.
    - ModelScope snapshots are eligible **only** on byte-for-byte match with the requested Hugging Face revision. (Fallback metadata is never an independent checksum source; an already verified official manifest may be reused.)
 2. On unobtainable official metadata, hash mismatch, or all sources unavailable: stop that side, retain verified work, record the specific blocker, and continue independent work.
-3. Record actual source, source revision, requested revision, and verified file coverage in the environment receipt. **Never** load unverified files or auto-enable remote code from a fallback source.
+3. Record actual source, source revision, requested revision, and verified file coverage in the side's setup/readiness receipt or model manifest (outside the strict `environment_receipt.py` schema). **Never** load unverified files or auto-enable remote code from a fallback source.

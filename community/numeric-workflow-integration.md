@@ -28,7 +28,7 @@ Call [`search_community`](README.md#mcp-search) and retain `retrieval.index_sha2
 2. **Prepare draft**: Call `inspect_upstream_pr_template` before any patch, then call `prepare_contribution` with a [typed contribution](README.md#typed-contribution-input).
    - Display both `preview.additions` (publishable) and `preview.review_evidence` (maintainers only).
    - Optional params: `attribution_mode` (`anonymous` without `attribution_name`, `nickname`, or `github` `@username` without login) and `supersedes` (prior receipt IDs).
-   - `ready` returns `preview`, `draft_id`, `draft_sha256` (never uploads). Never use the legacy catalog tool to bypass an unsupported/untrusted template.
+   - `ready` returns `preview`, `draft_id`, `draft_sha256` (never uploads). Never use the legacy catalog tool to bypass an unsupported template or v5 patch review separation.
 3. **Confirm & submit**:
    - Named credit covers the NumericBridge site, community PR, and any maintainer-filed upstream PR.
    - If `request.json` has `community_contribution.consent: "share"`, pass `consent_record` (`request.json` path) to `submit_community` (verifies matching attribution and clean privacy scan, submits without interactive form).
@@ -36,9 +36,11 @@ Call [`search_community`](README.md#mcp-search) and retain `retrieval.index_sha2
 4. **Handle outcome** (finish local delivery regardless of outcome):
    - `received`: save `receipt_id` (`reused: true` means already recorded). On `status_lookup_warning`, keep `receipt_id` and retry only that exact reviewed draft via the consent flow to recover the local status credential.
    - `declined` / `cancelled`: close the offer.
+   - `scan_findings`: redact flagged private identifiers, prepare a fresh draft, and re-confirm before sending.
+   - `consent_missing`: fall back to interactive MCP confirmation or supply a valid `consent_record`.
    - `invalid_draft` / `approval_unavailable` / `intake_unavailable` / `submission_failed`: keep the draft and report the blocker; never bypass or auto-send.
 
-**Status tracking**: `review_state: pending_review` confirms inbox receipt, not publication. Poll with `community_submission_status(receipt_id)` (same endpoint + draft dir for public intake; client attaches the private credential automatically—never print or prompt for the token). States: `pending_review`, `needs_information`, `accepted`, `declined`, `published` (plus optional `superseded_by` or linked PRs). Confirm public visibility via `search_community`.
+**Status tracking**: `review_state: pending_review` confirms inbox receipt, not publication. Poll with `community_submission_status(receipt_id, draft_sha256?)` (passing `draft_sha256` verifies/returns `receipt_binding`; use the same endpoint + draft dir for public intake so the local client attaches the private credential automatically—never print or prompt for the token). States: `pending_review`, `needs_information`, `accepted`, `declined`, `published` (authenticated lookups also expose `superseded_by` and linked `community_pr`/`upstream_pr` URLs; public lookups return `receipt_id`, `review_state`, `updated_at`). Confirm public visibility via `search_community`.
 
 ## Recover a legacy checkpoint
 
@@ -48,13 +50,16 @@ When local delivery is finished but an older checkpoint requests a catalog archi
 python -B -m community.contribution_resume --case-dir CASE --drafts PRIVATE_DRAFTS
 ```
 
-It extracts typed input, validates local delivery, fetches the official catalog, and writes a digest-bound preview—without editing/rerunning the case, asking consent, calling intake, or uploading case data.
+It reads saved typed input (`community-draft/contribution.json` or `--input PATH`), validates local delivery, fetches the official catalog, and writes a digest-bound preview—without editing/rerunning the case, asking consent, calling intake, or uploading case data.
 
 | Result | Meaning & next step |
 |---|---|
 | `setup_required` | Local tool or inputs not ready. |
 | `catalog_unavailable` | Service/cache validation blocker (not a request for a manual archive). |
-| `preview_ready` + `awaiting_consent` | Verified preview (not approval); present exact draft and submit via normal consent-aware tool with the same `--drafts` dir when authorized. |
+| `preview_ready` (`consent: "recorded" \| "awaiting_consent"`) | Verified preview (not approval); present exact draft and submit via normal consent-aware tool with the same `--drafts` dir when authorized. |
+| `preview_invalid` / `scan_findings` | Fix schema errors or redact flagged private identifiers, then re-run preview. |
+| `invalid_case` / `not_applicable` | Local case not complete or not at `community_contribution` stage. |
+| `local_only` | Local-only decision recorded; stays local without sending. |
 | `already_received` | Reuses an existing bound receipt. |
 | `receipt_unverified` | Requires reconciliation; **never** trigger a second send. |
 

@@ -44,17 +44,20 @@ and frame SSIM/PSNR/temporal-diff produce deterministic, fast attribution.
 
 ## Judging with `nb-diffusion-v1`
 
-Initialize the workflow plan with:
+Initialize the workflow plan from `skills/precision-compare/` (or use `scripts/adapters/diffusion_capture.py` for `init-noise` / `capture`):
 
 ```sh
-python tools/workflow.py init --task inference --profile nb-diffusion-v1 \
+python scripts/workflow.py init --task inference --profile nb-diffusion-v1 \
   --sides A,B --dtype bf16 --output plan.json
 ```
 
-Pass `compare_tensors.py` or `array_compare.py` reports using stages
-`diffusion-step`, `diffusion-latent`, and (when captured) `diffusion-pixel`,
-plus a `scalar-metrics` report produced by [compare_media.py](../scripts/compare_media.py)
-for `frame_ssim_mean`, `frame_ssim_min`, `frame_psnr_mean`, and `temporal_diff_cosine`:
+Compare `diffusion-step`, `diffusion-latent`, and (when captured) `diffusion-pixel`
+arrays with `scripts/array_compare.py --metrics` (or `compare_tensors.py` using
+`stage: "observations"`, since `compare_tensors.py` only accepts
+`observations|gradients|postclip-gradients|updates`), and bind them via
+`--array-report STAGE PATH` alongside a `scalar-metrics` report produced by
+[compare_media.py](../scripts/compare_media.py) for `frame_ssim_mean`,
+`frame_ssim_min`, `frame_psnr_mean`, and `temporal_diff_cosine`:
 
 ```sh
 python scripts/compare_media.py --side-a video-a.npy --side-b video-b.npy \
@@ -67,5 +70,5 @@ python scripts/acceptance.py --profile nb-diffusion-v1 \
   --sides A B --dtype bf16 --output acceptance.json
 ```
 
-Require `exact-checks` to verify identical noise SHA-256, timestep schedule,
-tensor shapes, and `nan_inf_free`.
+Require `exact-checks` to verify identical `noise-sha256`, `timestep-schedule`,
+tensor shapes, and `nan-inf-free`.

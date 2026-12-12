@@ -18,7 +18,7 @@ A version-pinned `<numericbridge-task>` defines scope and grants only—not exec
 
 ## Confirm and record (`request.json`)
 
-- **Confirm minimally**: Identify model, both stacks, task (`inference`, `sft`, `rl`, or `diffusion`), and requested outcome. Ask **only** if the answer changes the test or a required permission. On resume, reuse `request.json` and recheck only deltas.
+- **Confirm minimally**: Identify model, both stacks, task (`inference`, `sft`, `rl`, or `diffusion`; note that `bootstrap_case.py`/`workflow.py`/`cpu_reference.py`/`recipe_lookup.py` CLIs pass `--task inference --profile nb-diffusion-v1`, whereas community lookup/contribution use `task: "diffusion"`), and requested outcome. Ask **only** if the answer changes the test or a required permission. On resume, reuse `request.json` and recheck only deltas.
 - **Keep scope fixed**: Preserve pinned versions, model, dtype, and workload; resolve paths and launch commands during setup.
 - **Reuse grants**: Reuse granted resources across comparison, diagnosis, reversible candidate tests, and original-workload verification—never re-ask for steps already covered. Always ask before editing shared systems or exporting private data outside authorized hosts.
 - **Cross-host inference exchange**: Record allowed fields, source, peer, and comparison destination once; default is no private transfer. Bind exact per-run artifacts before export.
@@ -31,7 +31,7 @@ A version-pinned `<numericbridge-task>` defines scope and grants only—not exec
 | `failure_policy` | Default `diagnose` for every new case (do not ask user to confirm). Use `measure_only` **only** for explicit standalone measurement requests without an acceptance goal (incompatible with `completion_goal`). Record in `request.json` + `case-state.json` before formal capture. |
 | `completion_goal` | Default `restore_original_acceptance` for standard A/B evaluations (keep working within grant until acceptance passes; never ask whether to stop at diagnosis). Use `repair_defect_and_restore_acceptance` (+ `defect_id`) when fixing a named defect; omit only for standalone measurement/diagnosis tasks. |
 | `original_contract` | Freeze `workload_sha256`, `base_sha256`, `criterion_sha256` before formal capture whenever `completion_goal` is set. |
-| `community_contribution` | Default local delivery. When `review_requested=true`, carry dispatch attributes verbatim; closing requires either a submission receipt or `community_local_only` reason. Record `consent` (`share`/`decline`), `attribution_mode`, `attribution_name`, `confirmed_at`, `reviewed_draft_sha256`, and `destination` only after user reviews the exact draft—never ask during request confirmation. |
+| `community_contribution` | Default local delivery. When `review_requested=true`, carry dispatch attributes verbatim; closing requires either a submission receipt or `community_local_only` reason. Never ask for sharing consent during request confirmation: leave `consent` unset unless explicitly stated by the user (e.g. an explicit decline), and otherwise record `consent` (`share`/`decline`), `attribution_mode`, `attribution_name`, `confirmed_at` (plus optional `reviewed_draft_sha256` and `destination` audit metadata) only after exact-draft review. |
 | `operator_optimize` | Default `enabled: false, max_attempts: 8`. An operator confirmed outside its FP64 bound still requires optimization regardless of `enabled`. |
 
 Route next to `community_lookup`.
