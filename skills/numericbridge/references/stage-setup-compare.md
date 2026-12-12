@@ -21,9 +21,9 @@ and stdout stays a compact one-line summary.
 
 ## Community lookup
 
-- Call `search_community` (`https://numericbridge.com/mcp`) with public hardware, model, library, and task (`inference`, `sft`, `rl`, or `diffusion`) per stack. If unavailable or empty, continue without fallback.
+- Call `search_community` (`https://numericbridge.com/mcp`) with public hardware, model, library, and task (`inference`, `sft`, `rl`, `diffusion`, or `diffusion-train`) per stack. If unavailable or empty, continue without fallback.
 - Record `community_lookup` in `case-state.json` and pass it to `triage.py --community` on diagnosis.
-- Past PASS does not transfer; use prior issues to prioritize checks.
+- Past PASS does not transfer; inspect **`known_defects`** (cross-hardware/cross-model defects and tracked `upstream_prs`) alongside `matches`/`related` to prioritize checks before bisecting from scratch. Reproducing a known defect on a new hardware pair is valuable supporting evidence.
 - If contribution is allowed and local contribution MCP is available, `check_contribution_catalog` may be called early without blocking local evaluation.
 
 ## Prepare the environment

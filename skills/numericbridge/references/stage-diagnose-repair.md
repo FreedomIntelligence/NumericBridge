@@ -14,9 +14,9 @@ Methods: [triage](../../precision-repair/SKILL.md#diagnose), [diagnostic rounds]
 ## Upstream status check (on confirmed library defect)
 
 - Run `upstream_status.py` in a local clone: check merged `main`, latest release, and the pinned ref. Inspect the PR template at the resolved target commit, not at a PR ref.
-- Open PRs are related work, not merged fixes; do not change draft scope to avoid them.
+- **Already tracked by an open upstream PR** (from `search_community` `known_defects.upstream_prs` or verified open upstream PR covering the exact same defect & code path): still reproduce and validate the fix on the new hardware pair as supporting cross-hardware evidence, then record `decision=record_only` with `reason=existing_upstream_pr`, `--existing-pr URL` (and `--existing-case CASE_ID` if linked) instead of drafting a duplicate `upstream_pr_draft`. Draft a new PR only when the root cause, touched code path, or uncovered scope is genuinely distinct.
 - **Fixed on `main` but present on pin**: prefer upgrade and default to `decision=record_only` (`reason=fixed_upstream_no_target`) with `contribution_decision={"decision":"fixed_upstream","fixed_in":"...","reason":"..."}`. Only create a `backport_draft` / `PatchCandidate` when `upstream_status.py` confirms an active maintained release branch (`ref_kind="branch"`, `pr_target_eligible=true` — never a version tag like `v0.15.0`, invented `community-*-backport` branch, or frozen historical branch) AND an explicit `upgrade_blocker` prevents upgrading.
-- **Present on `main`**: draft against `main`.
+- **Present on `main` and untracked**: draft against `main`.
 
 ## Repair and verify
 

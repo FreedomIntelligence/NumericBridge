@@ -25,7 +25,7 @@ SettingName = Annotated[str, StringConstraints(pattern=r'^[a-zA-Z][a-zA-Z0-9_ .-
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 HardwareName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Number = Annotated[float, Field(allow_inf_nan=False)] | int
-Task = Literal['inference', 'sft', 'rl', 'diffusion']
+Task = Literal['inference', 'sft', 'rl', 'diffusion', 'diffusion-train']
 ExecutionMode = Literal['stock', 'patched', 'operator_policy']
 _HARDWARE_SPEC_NOISE = re.compile(r'\b(?:PCI\s*ID|MiB|GiB|MHz|TDP|classification|actual|comparison)\b|[;/]', re.I)
 
@@ -171,15 +171,25 @@ class Evaluation(Record):
         return self
 
 
+_EXISTING_PR_RE = re.compile(
+    r'^https://(?:github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*'
+    r'|gitcode\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/merge_requests/[1-9][0-9]*)$'
+)
+
+
 class IssueDecision(Record):
     decision: Literal['pr_draft_attached', 'fixed_upstream', 'record_only']
     reason: Text
     fixed_in: Short | None = None
+    existing_pr: Short | None = None
+    existing_case: Short | None = None
 
     @model_validator(mode='after')
     def check_decision(self):
         if self.decision == 'fixed_upstream' and not self.fixed_in:
             raise ValueError('fixed_upstream contribution_decision requires fixed_in version or commit')
+        if self.existing_pr is not None and not _EXISTING_PR_RE.fullmatch(self.existing_pr):
+            raise ValueError('existing_pr must be a canonical GitHub pull request or GitCode merge request URL')
         return self
 
 

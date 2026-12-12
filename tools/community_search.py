@@ -103,8 +103,8 @@ def normalize_request(request, index):
         raise ValueError('version requires library')
     if values['model_size'] and not values['model']:
         raise ValueError('model_size requires model')
-    if values['task'] and values['task'] not in ('inference', 'sft', 'rl', 'diffusion'):
-        raise ValueError('task must be inference, sft, rl or diffusion')
+    if values['task'] and values['task'] not in ('inference', 'sft', 'rl', 'diffusion', 'diffusion-train'):
+        raise ValueError('task must be inference, sft, rl, diffusion or diffusion-train')
     return values
 
 
@@ -145,6 +145,14 @@ def _case_result(case, configurations, differences=None, *, all_issues=False):
                 solutions=deepcopy(case['solutions']), differences=differences or [])
 
 
+def _latest_date(case):
+    return max(
+        (int(c['date'].replace('-', '')) for c in (case.get('configurations') or [])
+         if isinstance(c.get('date'), str) and len(c['date']) == 10 and c['date'].replace('-', '').isdigit()),
+        default=0,
+    )
+
+
 def _match_rank(case):
     solutions = case.get('solutions') or []
     has_verified_solution = any(
@@ -153,19 +161,281 @@ def _match_rank(case):
     )
     has_solution = bool(solutions)
     has_confirmed_issue = any(i.get('classification') == 'confirmed-defect' for i in (case.get('issues') or []))
-    latest_date = max((int(c['date'].replace('-', '')) for c in (case.get('configurations') or [])
-                       if isinstance(c.get('date'), str) and len(c['date']) == 10 and c['date'].replace('-', '').isdigit()),
-                      default=0)
     return (0 if has_verified_solution else 1 if has_solution else 2,
-            0 if has_confirmed_issue else 1, -latest_date, case['id'])
+            0 if has_confirmed_issue else 1, -_latest_date(case), case['id'])
 
 
-def search(index, request, *, limit=20, offset=0, related_limit=0,
-           include_workflows=False, allow_alternatives=False):
+def _related_rank(diff, case):
+    solutions = case.get('solutions') or []
+    has_verified = any(
+        s.get('verification_summary') or s.get('verification_ids') or s.get('solution_type') == 'upgrade'
+        for s in solutions
+    )
+    has_confirmed = any(i.get('classification') == 'confirmed-defect' for i in (case.get('issues') or []))
+    return (
+        len(diff),
+        0 if 'library' not in diff else 1,
+        0 if has_confirmed else 1,
+        0 if has_verified else 1 if solutions else 2,
+        -_latest_date(case),
+        case['id'],
+    )
+
+
+def _canonical_lib_key(name, index):
+    if not name:
+        return ''
+    k = _key(name)
+    alias = index.get('aliases', {}).get('library', {}).get(k)
+    return _key(alias) if alias else k
+
+
+def _match_upstream_prs(case_id, issue_title, target_libs, issue_decision, solutions, upstream_by_case):
+    prs = []
+    seen = set()
+    def add_pr(entry):
+        url = (entry.get('url') or '').strip()
+        if not url or url.lower() in seen:
+            return
+        seen.add(url.lower())
+        prs.append(dict(
+            url=url,
+            repository=entry.get('repository'),
+            number=entry.get('number'),
+            title=entry.get('title'),
+            state=entry.get('state') or 'unknown',
+        ))
+    if isinstance(issue_decision, dict) and issue_decision.get('existing_pr'):
+        add_pr(dict(url=issue_decision['existing_pr'], state='referenced'))
+    for sol in solutions:
+        up = sol.get('upstream_status') or {}
+        if up.get('pr_url'):
+            add_pr(dict(url=up['pr_url'], state=up.get('state') or 'unknown'))
+    case_prs = (upstream_by_case or {}).get(case_id) or []
+    if len(case_prs) == 1:
+        # Attach a single case-level PR if its project/repo matches target_libs (or target_libs is empty).
+        pr = case_prs[0]
+        pr_keys = {_key(pr.get('project') or ''), _key((pr.get('repository') or '').split('/')[-1])} - {''}
+        if not target_libs or not pr_keys or target_libs.intersection(pr_keys):
+            add_pr(pr)
+    elif case_prs:
+        issue_tokens = set(re.findall(r'[a-z0-9_]{3,}', _key(issue_title)))
+        for pr in case_prs:
+            pr_keys = {_key(pr.get('project') or ''), _key((pr.get('repository') or '').split('/')[-1])} - {''}
+            if target_libs and pr_keys and not target_libs.intersection(pr_keys):
+                continue
+            pr_tokens = set(re.findall(r'[a-z0-9_]{3,}', _key(pr.get('title') or '')))
+            if len(issue_tokens.intersection(pr_tokens)) >= 2:
+                add_pr(pr)
+    return prs
+
+
+def _collect_known_defects(index, normalized, terms, *, defect_limit, include_workflows, upstream_by_case=None):
+    """Cross-hardware/cross-model recall of confirmed library/model defects and tracked upstream PRs."""
+    if defect_limit <= 0:
+        return []
+    req_lib = _key(normalized['library'])
+    req_model = _key(normalized['model'])
+    req_task = normalized['task']
+    req_hw = _key(normalized['hardware'])
+    if not (req_lib or req_model or terms):
+        return []
+
+    req_archs = set()
+    known_archs = set()
+    if req_model:
+        for case in index['cases']:
+            for cfg in case.get('configurations', []):
+                arch = _key(cfg.get('model_architecture') or '')
+                if arch and arch != 'unclassified':
+                    known_archs.add(arch)
+                    if req_model in (cfg.get('keys', {}).get('model') or ()):
+                        req_archs.add(arch)
+        if not req_archs:
+            for arch in known_archs:
+                if re.search(r'(?<![a-z0-9])' + re.escape(arch) + r'(?![a-z0-9])', req_model):
+                    req_archs.add(arch)
+
+    raw_items = []
+    for case in sorted(index['cases'], key=lambda c: c['id']):
+        if case['category'] == 'workflow-benchmark' and not include_workflows:
+            continue
+        if terms and not all(term in case['search_text'] for term in terms):
+            continue
+        configs = case.get('configurations') or []
+        issues = [i for i in (case.get('issues') or []) if i.get('classification') == 'confirmed-defect']
+        solutions = case.get('solutions') or []
+        if not issues and not any(s.get('solution_type') in ('patch', 'upgrade') for s in solutions):
+            continue
+
+        case_model_keys = set()
+        case_archs = set()
+        case_models = []
+        case_tasks = set()
+        case_hw_keys = set()
+        case_hw_labels = []
+        case_fw_keys = set()
+        for cfg in configs:
+            case_model_keys.update(cfg.get('keys', {}).get('model') or ())
+            arch = _key(cfg.get('model_architecture') or '')
+            if arch and arch != 'unclassified':
+                case_archs.add(arch)
+            if cfg.get('model') and cfg['model'] not in case_models:
+                case_models.append(cfg['model'])
+            case_tasks.update(cfg.get('tasks') or ())
+            case_hw_keys.update(cfg.get('keys', {}).get('hardware') or ())
+            for p in (cfg.get('platforms') or ()):
+                if p not in case_hw_labels:
+                    case_hw_labels.append(p)
+            case_fw_keys.update(cfg.get('keys', {}).get('library') or ())
+
+        exact_model_match = bool(req_model) and (req_model in case_model_keys)
+        arch_match = bool(req_archs) and bool(req_archs.intersection(case_archs))
+        model_match = exact_model_match or arch_match
+        task_match = (not req_task) or (req_task in case_tasks)
+        hw_match = bool(req_hw) and (req_hw in case_hw_keys)
+        latest = _latest_date(case)
+
+        entries = []
+        if issues:
+            for issue in issues:
+                linked_sols = [s for s in solutions if issue['id'] in (s.get('issue_ids') or ())]
+                if not linked_sols and len(issues) == 1:
+                    linked_sols = list(solutions)
+                entries.append((issue, linked_sols))
+        else:
+            for sol in solutions:
+                if sol.get('solution_type') in ('patch', 'upgrade'):
+                    entries.append((None, [sol]))
+
+        for issue, linked_sols in entries:
+            target_lib_keys = set()
+            target_lib_labels = []
+            for sol in linked_sols:
+                tlib = (sol.get('target') or {}).get('library')
+                if tlib:
+                    ck = _canonical_lib_key(tlib, index)
+                    if ck:
+                        target_lib_keys.add(ck)
+                    if tlib not in target_lib_labels:
+                        target_lib_labels.append(tlib)
+            effective_lib_keys = target_lib_keys or case_fw_keys
+            lib_match = bool(req_lib) and (req_lib in effective_lib_keys)
+
+            if lib_match and model_match:
+                tier, match_scope = 0, 'library+model'
+            elif lib_match:
+                tier, match_scope = 1, 'library'
+            elif model_match and task_match:
+                tier, match_scope = 2, 'model_family'
+            elif not (req_lib or req_model) and terms:
+                tier, match_scope = 3, 'keyword'
+            else:
+                continue
+
+            title = (issue.get('title') if issue else linked_sols[0].get('title')) or case['title']
+            issue_id = issue['id'] if issue else linked_sols[0]['id']
+            cdec = (issue.get('contribution_decision') if issue else None) or {}
+            prs = _match_upstream_prs(case['id'], title, effective_lib_keys, cdec, linked_sols, upstream_by_case)
+
+            differing = []
+            if req_hw and not hw_match:
+                differing.append('hardware')
+            if req_model and not exact_model_match:
+                differing.append('model')
+            if req_lib and not lib_match:
+                differing.append('library')
+            if req_task and not task_match:
+                differing.append('task')
+
+            compact_sols = []
+            has_verified = False
+            for sol in linked_sols:
+                if sol.get('verification_summary') or sol.get('verification_ids') or sol.get('solution_type') == 'upgrade':
+                    has_verified = True
+                compact_sols.append(dict(
+                    id=sol['id'],
+                    title=sol.get('title'),
+                    solution_type=sol.get('solution_type'),
+                    target=deepcopy(sol.get('target')),
+                    change=sol.get('change') or sol.get('summary'),
+                    upstream_status=deepcopy(sol.get('upstream_status')),
+                ))
+
+            rank = (
+                tier,
+                0 if task_match else 1,
+                0 if prs else 1,
+                0 if issue else 1,
+                0 if has_verified else 1 if compact_sols else 2,
+                0 if hw_match else 1,
+                -latest,
+                case['id'],
+                issue_id,
+            )
+            item = dict(
+                case_id=case['id'],
+                issue_id=issue_id,
+                title=title,
+                classification=issue.get('classification') if issue else 'confirmed-defect',
+                match_scope=match_scope,
+                differing_fields=differing,
+                target_libraries=target_lib_labels or sorted(effective_lib_keys),
+                models=list(case_models[:4]),
+                hardware_tested=list(case_hw_labels[:6]),
+                tasks=sorted(case_tasks),
+                trigger=issue.get('trigger') if issue else None,
+                observed=issue.get('observed') if issue else None,
+                solutions=compact_sols,
+                upstream_prs=prs,
+                supporting_case_ids=[case['id']],
+                supporting_case_count=1,
+                guidance=(
+                    'Known defect already tracked by an upstream PR; verify whether it reproduces on your target '
+                    'hardware (valuable cross-hardware supporting evidence) and record with '
+                    'decision=record_only + reason=existing_upstream_pr instead of drafting a duplicate PR.'
+                    if prs else
+                    'Known cross-hardware/cross-model defect; check whether it reproduces on your target hardware '
+                    'and reuse or validate its recorded fix before bisecting from scratch.'
+                ),
+            )
+            dedup_key = ('pr', prs[0]['url'].lower()) if len(prs) == 1 else ('title', tuple(sorted(effective_lib_keys)), _key(title))
+            raw_items.append((rank, dedup_key, item))
+
+    raw_items.sort(key=lambda row: row[0])
+    merged = {}
+    ordered_keys = []
+    for _, dedup_key, item in raw_items:
+        existing = merged.get(dedup_key)
+        if existing is None:
+            merged[dedup_key] = item
+            ordered_keys.append(dedup_key)
+        else:
+            if item['case_id'] not in existing['supporting_case_ids']:
+                existing['supporting_case_count'] += 1
+                if len(existing['supporting_case_ids']) < 6:
+                    existing['supporting_case_ids'].append(item['case_id'])
+            for hw in item['hardware_tested']:
+                if hw not in existing['hardware_tested'] and len(existing['hardware_tested']) < 8:
+                    existing['hardware_tested'].append(hw)
+            for model in item['models']:
+                if model not in existing['models'] and len(existing['models']) < 6:
+                    existing['models'].append(model)
+            existing_pr_urls = {p['url'].lower() for p in existing['upstream_prs']}
+            for pr in item['upstream_prs']:
+                if pr['url'].lower() not in existing_pr_urls:
+                    existing['upstream_prs'].append(pr)
+                    existing_pr_urls.add(pr['url'].lower())
+    return [merged[k] for k in ordered_keys[:defect_limit]]
+
+
+def search(index, request, *, limit=20, offset=0, related_limit=0, defect_limit=10,
+           include_workflows=False, allow_alternatives=False, upstream_by_case=None):
     """Return bounded configuration retrieval; scientific recommendation support is index-owned."""
     _valid_index(index)
     for value, lower, upper, name in ((limit, 1, 100, 'limit'), (offset, 0, 100000, 'offset'),
-                                       (related_limit, 0, 20, 'related_limit')):
+                                       (related_limit, 0, 20, 'related_limit'),
+                                       (defect_limit, 0, 30, 'defect_limit')):
         if type(value) is not int or not lower <= value <= upper:
             raise ValueError(f'{name} must be an integer between {lower} and {upper}')
     normalized = normalize_request(request, index)
@@ -194,7 +464,7 @@ def search(index, request, *, limit=20, offset=0, related_limit=0,
                     sum(f in ranked[0][2] for f in CORE) <= 1):
                 diff, config = ranked[0][2:]
                 # A related case differs in one field, so list all of its issues as checks to reproduce.
-                related.append((len(diff), case['id'], _case_result(case, [config], diff, all_issues=True)))
+                related.append((_related_rank(diff, case), _case_result(case, [config], diff, all_issues=True)))
         if missing or case['category'] == 'workflow-benchmark':
             continue
         for config in case['configurations']:
@@ -233,12 +503,17 @@ def search(index, request, *, limit=20, offset=0, related_limit=0,
     status = ('needs-input' if missing else 'matched' if matches else 'no-keyword-match' if configuration_count
               else 'related-only' if related else 'no-records')
     matches.sort(key=_match_rank)
+    known_defects = _collect_known_defects(
+        index, normalized, terms, defect_limit=defect_limit,
+        include_workflows=include_workflows, upstream_by_case=upstream_by_case,
+    )
     return dict(kind='community-search', schema_version=1, normalized_request=normalized, missing_input=missing, status=status,
                 snapshot=dict(sources=deepcopy(index['sources']), policy_version=index['policy_version'],
                               observation_date=index['observation_date']),
                 configuration_case_count=configuration_count, total=len(matches), offset=offset, limit=limit,
                 matches=matches[offset:offset + limit],
-                related=[] if matches else [row[2] for row in sorted(related, key=lambda r: r[:2])[:related_limit]],
+                related=[] if matches else [row[1] for row in sorted(related, key=lambda r: r[0])[:related_limit]],
+                known_defects=known_defects,
                 recommendation_status='available' if recommendations else 'needs-input' if missing else 'insufficient-evidence',
                 recommendation=recommendations[0] if recommendations else None,
                 recommendations=recommendations[:10], alternatives=alternatives[:10],
@@ -340,6 +615,8 @@ def main():
     parser.add_argument('--offset', type=int, default=0)
     parser.add_argument('--related-limit', type=int, default=5,
                         help='maximum related cases (one differing field) when no exact match exists (0-20; default 5)')
+    parser.add_argument('--defect-limit', type=int, default=10,
+                        help='maximum cross-hardware/cross-model known defects to return (0-30; default 10)')
     parser.add_argument('--include-workflows', action='store_true')
     parser.add_argument('--allow-alternatives', action='store_true')
     parser.add_argument('--output', type=Path, help='new output file; existing paths are rejected')
@@ -352,6 +629,7 @@ def main():
             request = _decode(args.request.read_bytes())
         index, receipt = load_index(args.index, args.sha256)
         result = search(index, request, limit=args.limit, offset=args.offset, related_limit=args.related_limit,
+                        defect_limit=args.defect_limit,
                         include_workflows=args.include_workflows, allow_alternatives=args.allow_alternatives)
         result['retrieval'] = receipt
         text = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
@@ -364,6 +642,7 @@ def main():
                 output=str(args.output.resolve()),
                 total_matches=result.get('total_matches', len(result.get('matches', []))),
                 related_count=len(result.get('related', [])),
+                known_defects_count=len(result.get('known_defects', [])),
                 has_recommendation=bool(rec),
             ), ensure_ascii=False))
         else:

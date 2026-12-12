@@ -17,9 +17,14 @@ HARDWARE_RULES = [
     dict(pattern=r'ascend\s*910b', name='Ascend 910B', family='npu'),
     dict(pattern=r'ascend|npu', name='Ascend NPU', family='npu'),
     dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?h(?:200|20z)(?![a-z0-9_])', name='NVIDIA H200', family='gpu'),
+    dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?h800(?![a-z0-9_])', name='NVIDIA H800', family='gpu'),
     dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?h100(?![a-z0-9_])', name='NVIDIA H100', family='gpu'),
+    dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?a100(?![a-z0-9_])', name='NVIDIA A100', family='gpu'),
+    dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?a800(?![a-z0-9_])', name='NVIDIA A800', family='gpu'),
+    dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?l40s(?![a-z0-9_])', name='NVIDIA L40S', family='gpu'),
     dict(pattern=r'5090', name='RTX 5090', family='gpu'),
     dict(pattern=r'5060', name='RTX 5060', family='gpu'),
+    dict(pattern=r'4090', name='RTX 4090', family='gpu'),
     # B20Z is the device name the B200 host reports (PCI 10de:2bb9), as H20Z is for H200.
     dict(pattern=r'(?<![a-z0-9_])(?:[1-9][0-9]*\s*[x×]\s*)?b(?:200|20z)(?![a-z0-9_])', name='NVIDIA B200', family='gpu'),
     dict(pattern=r'nvidia|cuda|geforce', name='NVIDIA GPU', family='gpu'),
@@ -35,12 +40,20 @@ LIBRARIES = {
     'ROLL': ['roll', 'alibaba/roll'], 'Slime': ['slime'],
     'ms-swift': ['ms_swift', 'ms-swift'], 'LLaMA-Factory': ['llamafactory', 'llama-factory', 'llama_factory'],
     'verl': ['verl', 'VeRL'], 'OpenRLHF': ['openrlhf'], 'SGLang': ['sglang'],
+    'LMDeploy': ['lmdeploy'], 'llama.cpp': ['llama-cpp', 'llama_cpp', 'llamacpp'],
+    'datasets': ['datasets', 'huggingface/datasets', 'hf-datasets'],
     'NeMo RL': ['nemo-reinforcer'],
     'Hugging Face Hub': ['huggingface-hub', 'huggingface_hub'],
     'Megatron Bridge': ['megatron-bridge'], 'Megatron Core': ['megatron-core'],
+    'Megatron-LM': ['megatron-lm', 'megatron_lm'],
     'Transformer Engine': ['transformer-engine'], 'CUDA runtime': ['cuda_runtime'],
+    'vLLM-Omni': ['vllm-omni'], 'SGLang Diffusion': ['sglang-diffusion'],
+    'xDiT': ['xdit', 'xfuser'], 'DiffSynth-Studio': ['diffsynth-studio', 'diffsynth'],
+    'kohya-ss': ['kohya-ss', 'sd-scripts'], 'MindIE-SD': ['mindie-sd'], 'MindSpeed-MM': ['mindspeed-mm'],
 }
-OFFICIAL_MODELS = ('qwen/', 'deepseek-ai/', 'meta-llama/', 'google/', 'openai/', 'nvidia/')
+OFFICIAL_MODELS = ('qwen/', 'deepseek-ai/', 'meta-llama/', 'google/', 'openai/', 'nvidia/',
+                   'liquidai/', 'huggingfacetb/', 'zai-org/', 'wan-ai/', 'black-forest-labs/',
+                   'tencent/', 'stabilityai/')
 
 
 def _key(value):
@@ -178,17 +191,21 @@ def _solution_upstream_status(solution, *, has_verification=False):
     stype = solution.get('solution_type')
     upstream = solution.get('upstream') if isinstance(solution.get('upstream'), dict) else {}
     target = solution.get('target') if isinstance(solution.get('target'), dict) else {}
+    pr_url = upstream.get('pr_url') or upstream.get('url') or None
     fixed_in = upstream.get('fixed_in') or (
         (target.get('version') or target.get('commit')) if stype == 'upgrade' else None
     )
     if stype == 'upgrade' or fixed_in:
-        return dict(
+        status = dict(
             state='fixed_upstream',
             fixed_upstream=True,
             fixed_in=fixed_in,
             label=(f'Fixed upstream in {fixed_in} (upgrade recommended)' if fixed_in
                    else 'Fixed upstream (upgrade recommended)'),
         )
+        if pr_url:
+            status['pr_url'] = pr_url
+        return status
     if stype in ('configuration', 'numerical-policy'):
         return dict(
             state='community_workaround',
@@ -199,12 +216,15 @@ def _solution_upstream_status(solution, *, has_verification=False):
     verified_note = ('community patch verified in scope'
                      if (has_verification or solution.get('evidence_level') == 'runtime-tested-in-scope')
                      else 'community patch candidate')
-    return dict(
+    status = dict(
         state='not_fixed_upstream',
         fixed_upstream=False,
         fixed_in=None,
         label=f'Not yet fixed upstream ({verified_note})',
     )
+    if pr_url:
+        status['pr_url'] = pr_url
+    return status
 
 
 def compile_index(catalog):
@@ -321,6 +341,8 @@ def compile_index(catalog):
                 if architecture == 'Qwen2':
                     model_keys.add('qwen2.5')
                     alias('model', 'Qwen2.5', architecture)
+                elif architecture == 'LFM2.5':
+                    model_keys.add('lfm2')
                 alias('model_size', size, size)
                 platforms = hardware_platforms(side['hardware'], index)
                 for platform in platforms:
@@ -458,7 +480,9 @@ def compile_index(catalog):
                  *[i['title'] for i in case['issues']],
                  *[i.get('trigger', '') for i in case['issues']],
                  *[i.get('observed', '') for i in case['issues']],
-                 *[i.get('expected', '') for i in case['issues']]]
+                 *[i.get('expected', '') for i in case['issues']],
+                 *[(i.get('contribution_decision') or {}).get('existing_pr') or '' for i in case['issues']],
+                 *[(i.get('contribution_decision') or {}).get('existing_case') or '' for i in case['issues']]]
         for config in case['configurations']:
             texts.extend([config['model'], config['model_architecture'], config['model_group'], config['model_size'], config['hardware'], *config['tasks']])
             texts.extend(lib['name'] + ' ' + (lib.get('version') or '') for lib in config['libraries'])
@@ -476,7 +500,9 @@ def compile_index(catalog):
     index['aliases']['task'] = {'推理': 'inference', 'infer': 'inference', 'inference': 'inference',
                                 '监督微调': 'sft', 'sft': 'sft', 'rl': 'rl', '强化学习': 'rl',
                                 'diffusion': 'diffusion', '扩散': 'diffusion', 'video': 'diffusion',
-                                '视频': 'diffusion', 'dit': 'diffusion'}
+                                '视频': 'diffusion', 'dit': 'diffusion',
+                                'diffusion-train': 'diffusion-train', 'diffusion_train': 'diffusion-train',
+                                '扩散训练': 'diffusion-train'}
     for file in ('evaluations.json', 'repairs.json', 'relations.json'):
         raw = (catalog.site / 'data' / file).read_bytes()
         source_hash = hashlib.sha256(raw).hexdigest()

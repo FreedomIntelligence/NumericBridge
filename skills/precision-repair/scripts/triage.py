@@ -140,19 +140,44 @@ def triage(acceptance, reports=(), community=None):
                 break
     if community is not None and not isinstance(community, dict):
         raise ValueError('community search document must be a JSON object')
+    seen_community = set()
     for match in (community or {}).get('matches', []):
         category = str(match.get('category', ''))
         if any(k in category for k in ('repair', 'issue', 'investigation', 'solution')):
             title = (match.get('content', {}).get('title', {}) or {}).get('en') or match.get('title')
+            for issue in match.get('issues', []):
+                seen_community.add((match.get('id'), issue.get('id')))
             _add(out, 'known community issue: ' + str(title), dict(id=match.get('id'), scope=match.get('scope')),
                  "compare this workload with the case's trigger and settings; apply its tested setting or fix", 'cpu')
     for case in (community or {}).get('related', []):
         differs = ', '.join(case.get('differences', [])) or 'one field'
         for issue in case.get('issues', []):
+            seen_community.add((case.get('id'), issue.get('id')))
             title = (issue.get('content', {}).get('title', {}) or {}).get('en') or issue.get('title')
             _add(out, f'related community issue (differs in {differs}): {title}',
                  dict(case=case.get('id'), issue=issue.get('id'), classification=issue.get('classification')),
                  'check whether this recorded issue reproduces on this workload before reusing its fix', 'cpu')
+    for defect in (community or {}).get('known_defects', []):
+        key = (defect.get('case_id'), defect.get('issue_id'))
+        if key in seen_community:
+            continue
+        seen_community.add(key)
+        scope = defect.get('match_scope') or 'cross-hardware'
+        prs = [p.get('url') for p in (defect.get('upstream_prs') or []) if isinstance(p, dict) and p.get('url')]
+        check_msg = (
+            'check whether this known defect reproduces on this hardware/workload; if confirmed and already '
+            'tracked by the listed upstream PR, verify the fix and record supporting cross-hardware evidence '
+            'with decision=record_only + reason=existing_upstream_pr instead of drafting a duplicate PR'
+            if prs else
+            'check whether this known cross-hardware/cross-model defect reproduces on this workload and reuse '
+            'or validate its recorded fix before bisecting from scratch'
+        )
+        _add(out, f'known cross-hardware defect ({scope}): {defect.get("title")}',
+             dict(case=defect.get('case_id'), issue=defect.get('issue_id'), match_scope=scope,
+                  differing_fields=defect.get('differing_fields') or [],
+                  hardware_tested=defect.get('hardware_tested') or [],
+                  upstream_prs=prs),
+             check_msg, 'cpu')
     def failed(*names):
         return [n for n in names if n in failing]
     def ok(*names):

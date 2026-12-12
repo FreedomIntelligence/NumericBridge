@@ -77,9 +77,13 @@ COSTS = ('cpu', 'replay', 'native')
 BLOCKERS = ('access', 'budget', 'no_actionable_check')
 OWNERS = ('library_defect', 'numerical_policy', 'environment', 'adapter', 'unlocalized')
 DECISIONS = ('pr_draft_main', 'backport_draft', 'record_only', 'no_action')
-REASONS = ('still_present', 'fixed_upstream_backport', 'fixed_upstream_no_target', 'reference_semantics',
-           'benefit_measured', 'no_measured_benefit', 'matches_reference', 'environment_only', 'adapter_only',
-           'not_reproduced', 'unlocalized')
+REASONS = ('still_present', 'existing_upstream_pr', 'fixed_upstream_backport', 'fixed_upstream_no_target',
+           'reference_semantics', 'benefit_measured', 'no_measured_benefit', 'matches_reference',
+           'environment_only', 'adapter_only', 'not_reproduced', 'unlocalized')
+_UPSTREAM_PR_URL = re.compile(
+    r'^https://(?:github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*'
+    r'|gitcode\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/merge_requests/[1-9][0-9]*)$'
+)
 UPSTREAM = ('present', 'fixed', 'absent', 'unknown')
 DRAFT_CHECKS = ('applies_cleanly', 'repo_style_test', 'native_on_target', 'performance', 'template_body')
 DRAFT_DECISIONS = ('pr_draft_main', 'backport_draft')
@@ -256,7 +260,7 @@ def conclude(state, classification, summary, next_check=None):
 
 def decide(state, hid, ownership, decision, reason, repository=None, component=None, target_branch=None,
            upstream=None, pinned_ref=None, fixed_in=None, fixed_commit=None, upgrade_blocker=None,
-           draft=None, checks=None, *, operator_verdict=None):
+           draft=None, checks=None, *, operator_verdict=None, existing_pr=None, existing_case=None):
     h = _hypothesis(state, hid)
     for value, allowed, name in ((ownership, OWNERS, 'ownership'), (decision, DECISIONS, 'decision'),
                                  (reason, REASONS, 'reason')):
@@ -270,6 +274,14 @@ def decide(state, hid, ownership, decision, reason, repository=None, component=N
         raise ValueError('draft checks use ' + ', '.join(DRAFT_CHECKS) + ' with pass|fail|na')
     if fixed_commit is not None and not (len(fixed_commit) == 40 and all(c in '0123456789abcdef' for c in fixed_commit)):
         raise ValueError('fixed commit must be a full lowercase SHA-1')
+    if existing_pr is not None:
+        if not isinstance(existing_pr, str) or not _UPSTREAM_PR_URL.fullmatch(existing_pr.strip()):
+            raise ValueError('existing_pr must be a canonical GitHub pull request or GitCode merge request URL')
+        existing_pr = existing_pr.strip()
+    if existing_case is not None:
+        if not isinstance(existing_case, str) or not existing_case.strip():
+            raise ValueError('existing_case must be a non-empty case identifier')
+        existing_case = existing_case.strip()
     if ((decision in DRAFT_DECISIONS or ownership in ('library_defect', 'numerical_policy'))
             and _is_disallowed_upstream_repository(repository)):
         raise ValueError(
@@ -288,6 +300,10 @@ def decide(state, hid, ownership, decision, reason, repository=None, component=N
         if not isinstance(operator_verdict, str) or not operator_verdict.strip():
             raise ValueError('operator_verdict must be a non-empty file path')
         entry['operator_verdict'] = operator_verdict.strip()
+    if existing_pr is not None:
+        entry['existing_pr'] = existing_pr
+    if existing_case is not None:
+        entry['existing_case'] = existing_case
     if decision in DRAFT_DECISIONS:
         entry['draft_status'] = 'complete' if all(checks.get(k) in ('pass', 'na') for k in DRAFT_CHECKS) else 'incomplete'
     state.setdefault('decisions', {})[hid] = entry
@@ -334,11 +350,17 @@ def audit(state, *, case_dir=None):
                 and _is_disallowed_upstream_repository(d.get('repository'))):
             problems.append(
                 f"{hid}: {d.get('repository')!r} is a NumericBridge repository, not an upstream repair target")
+        if d['reason'] == 'existing_upstream_pr':
+            pr_ref = d.get('existing_pr')
+            if not isinstance(pr_ref, str) or not _UPSTREAM_PR_URL.fullmatch(pr_ref.strip()):
+                problems.append(f'{hid}: existing_upstream_pr requires a canonical --existing-pr URL')
         if d['ownership'] == 'library_defect' and d['decision'] not in DRAFT_DECISIONS:
-            if d['reason'] == 'still_present' or (d.get('upstream') or {}).get('main') == 'present':
+            if d['reason'] == 'existing_upstream_pr':
+                pass
+            elif d['reason'] == 'still_present' or (d.get('upstream') or {}).get('main') == 'present':
                 problems.append(
-                    f"{hid}: library_defect still present upstream requires pr_draft_main or backport_draft, "
-                    f"not {d['decision']}")
+                    f"{hid}: library_defect still present upstream requires pr_draft_main or backport_draft "
+                    f"(or record_only with reason=existing_upstream_pr and --existing-pr URL), not {d['decision']}")
             elif d['reason'] == 'fixed_upstream_backport' and not d.get('upgrade_blocker'):
                 problems.append(
                     f"{hid}: fixed_upstream_backport requires backport_draft or an explicit upgrade_blocker")
@@ -436,7 +458,7 @@ def main(argv=None):
                  'label', 'finding', 'control', 'status', 'classification', 'summary', 'next-check', 'output',
                  'blocker', 'ownership', 'decision', 'reason', 'repository', 'component', 'target-branch',
                  'upstream-main', 'upstream-release', 'upstream-pinned', 'pinned-ref', 'fixed-in', 'fixed-commit',
-                 'upgrade-blocker', 'draft', 'operator-verdict', 'case-dir'):
+                 'upgrade-blocker', 'draft', 'operator-verdict', 'existing-pr', 'existing-case', 'case-dir'):
         parser.add_argument('--' + name)
     parser.add_argument('--run-command', dest='run_command')
     parser.add_argument('--cost', default='native')
@@ -466,7 +488,8 @@ def main(argv=None):
             print(json.dumps(decide(state, args.hypothesis, args.ownership, args.decision, args.reason,
                                     args.repository, args.component, args.target_branch, upstream, args.pinned_ref,
                                     args.fixed_in, args.fixed_commit, args.upgrade_blocker, args.draft, checks,
-                                    operator_verdict=args.operator_verdict),
+                                    operator_verdict=args.operator_verdict, existing_pr=args.existing_pr,
+                                    existing_case=args.existing_case),
                              ensure_ascii=False))
         elif args.command == 'audit':
             result = audit(state, case_dir=args.case_dir)

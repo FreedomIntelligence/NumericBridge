@@ -294,6 +294,34 @@ class DiagnosticRoundTests(unittest.TestCase):
             self.assertEqual(json.loads(raw)['action'], 'run_check')
             self.assertEqual(list(Path(root).iterdir()), [document])
 
+    def test_diagnosis_state_existing_upstream_pr_gate(self):
+        import importlib.util
+
+        ds_path = Path(__file__).resolve().parents[1] / 'skills/precision-repair/scripts/diagnosis_state.py'
+        spec = importlib.util.spec_from_file_location('nb_diag_state_unit', ds_path)
+        ds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ds)
+        with TemporaryDirectory() as root:
+            state_path = Path(root) / 'diagnosis.json'
+            ds.init(state_path, {'verdict': 'fail', 'profile': 'nb-default-v1', 'failing': ['target_logprob_mae']})
+            state = json.loads(state_path.read_text())
+            hid = ds.add(state, 'OpenRLHF eagerly imports vLLM', 'Import trainer without vLLM', 'cpu', 'community')
+            ds.record(state, hid, 'primary_cause_confirmed', 'Reproduced on H200 vs RTX 5090')
+            ds.conclude(state, 'supported_defect', 'Confirmed known OpenRLHF import bug on new hardware pair')
+            ds.decide(state, hid, 'library_defect', 'record_only', 'still_present',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'})
+            self.assertEqual(ds.audit(state)['status'], 'incomplete')
+            ds.decide(state, hid, 'library_defect', 'record_only', 'existing_upstream_pr',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'})
+            self.assertEqual(ds.audit(state)['status'], 'incomplete')
+            ds.decide(state, hid, 'library_defect', 'record_only', 'existing_upstream_pr',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'},
+                      existing_pr='https://github.com/openrlhf/openrlhf/pull/1487',
+                      existing_case='contribution-openrlhf-910c-h200')
+            audit = ds.audit(state)
+            self.assertEqual(audit['status'], 'ok', audit)
+            self.assertEqual(audit['drafts'], 'none')
+
 
 if __name__ == '__main__':
     unittest.main()

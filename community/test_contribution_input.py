@@ -469,6 +469,52 @@ class TypedContributionTests(unittest.IsolatedAsyncioTestCase):
             good_br['items'][2]['target']['base_branch'] = ok_branch
             with self.subTest(ok_branch=ok_branch):
                 Contribution.model_validate(good_br)
+        # 8. Supporting cross-hardware evidence referencing an existing upstream PR validates cleanly
+        sup = deepcopy(issue_no_patch)
+        sup['items'][1]['contribution_decision'] = {
+            'decision': 'record_only',
+            'reason': 'Reproduced on new hardware pair; tracked by open upstream PR',
+            'existing_pr': 'https://github.com/openrlhf/openrlhf/pull/1487',
+            'existing_case': 'contribution-openrlhf-qwen3-910c-h200-supporting-evidence-20261212',
+        }
+        additions, _ = compile_contribution(sup, {'mode': 'anonymous'})
+        sup_ev = additions['evidence'][f'evidence/submissions/fixture-{sup["items"][1]["id"]}.json']
+        self.assertEqual(sup_ev['contribution_decision']['existing_pr'], 'https://github.com/openrlhf/openrlhf/pull/1487')
+        bad_sup = deepcopy(sup)
+        bad_sup['items'][1]['contribution_decision']['existing_pr'] = 'https://example.com/not-a-pr'
+        with self.assertRaises(ValidationError):
+            compile_contribution(bad_sup, {'mode': 'anonymous'})
+
+    def test_diagnosis_state_allows_existing_upstream_pr_without_duplicate_draft(self):
+        import importlib.util
+
+        ds_path = Path(__file__).resolve().parents[1] / 'skills/precision-repair/scripts/diagnosis_state.py'
+        spec = importlib.util.spec_from_file_location('nb_diag_state_test', ds_path)
+        ds = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ds)
+        with TemporaryDirectory() as root:
+            state_path = Path(root) / 'diagnosis.json'
+            ds.init(state_path, {'verdict': 'fail', 'profile': 'nb-default-v1', 'failing': ['target_logprob_mae']})
+            state = json.loads(state_path.read_text())
+            hid = ds.add(state, 'OpenRLHF eagerly imports vLLM', 'Import trainer without vLLM', 'cpu', 'community')
+            ds.record(state, hid, 'primary_cause_confirmed', 'Reproduced on H200 vs RTX 5090')
+            ds.conclude(state, 'supported_defect', 'Confirmed known OpenRLHF import bug on new hardware pair')
+            # Still blocks plain record_only + still_present
+            ds.decide(state, hid, 'library_defect', 'record_only', 'still_present',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'})
+            self.assertEqual(ds.audit(state)['status'], 'incomplete')
+            # Blocks existing_upstream_pr without --existing-pr URL
+            ds.decide(state, hid, 'library_defect', 'record_only', 'existing_upstream_pr',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'})
+            self.assertEqual(ds.audit(state)['status'], 'incomplete')
+            # Passes cleanly when canonical --existing-pr URL is cited
+            ds.decide(state, hid, 'library_defect', 'record_only', 'existing_upstream_pr',
+                      repository='OpenRLHF/OpenRLHF', upstream={'main': 'present'},
+                      existing_pr='https://github.com/openrlhf/openrlhf/pull/1487',
+                      existing_case='contribution-openrlhf-910c-h200')
+            audit = ds.audit(state)
+            self.assertEqual(audit['status'], 'ok', audit)
+            self.assertEqual(audit['drafts'], 'none')
 
 
 if __name__ == '__main__':
