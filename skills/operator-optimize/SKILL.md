@@ -10,7 +10,8 @@ Run tools from this skill directory (`--help` shows CLI options). Read [handoff.
 | Purpose | Tool | Output |
 |---|---|---|
 | Score variants vs. FP64 and dtype floor + paired timing | [kernel_check.py](scripts/kernel_check.py) | Error vs. FP64, reproducibility, paired latency |
-| Optional Ascend kernel delegation (like `msprobe`) | [cannbot_handoff.py](scripts/cannbot_handoff.py) | Bounded `cannbot-request.json` and ingested `kernel_check.py` spec |
+| Optional Ascend single-op delegation (agent choice) | [cannbot_handoff.py](scripts/cannbot_handoff.py) | Bounded `cannbot-request.json` and ingested `kernel_check.py` spec |
+| Optional GPU-guided NPU training graph delegation (agent choice) | [trainbridge_handoff.py](scripts/trainbridge_handoff.py) | Bounded `trainbridge-request.json` and candidate verification queue |
 
 ## Entry
 
@@ -32,7 +33,7 @@ Enter only after diagnosis localizes one operator and runs `precision-repair`'s 
 2. **Try cheapest variants first**: Config switch → backend/kernel selection → upstream fix version → framework slow fix (higher-precision composed ops). Measure each as a variant.
 3. **Write or delegate a custom kernel** only when no cheap variant meets the bound or speed target:
    - **GPU**: Triton first; CUDA only if Triton cannot express it.
-   - **Ascend NPU**: When `cannbot` is available (CLI/MCP/skill), optionally delegate via [cannbot_handoff.py](scripts/cannbot_handoff.py) ([guide](references/backends.md#optional-cannbot-interface-ascend-npu)); otherwise write `triton-ascend`, Ascend C, or `torch_npu` custom op.
+   - **Ascend NPU**: Optionally probe installed tools via `python -B -m tools.discover_plugins --stage operator-optimize --case-dir .` and choose freely among `FlagGems` (drop-in), [cannbot_handoff.py](scripts/cannbot_handoff.py) (single-op), [trainbridge_handoff.py](scripts/trainbridge_handoff.py) (training graph fusion), or direct `triton-ascend` / Ascend C / `torch_npu` custom op ([guide](references/backends.md#optional-efficiency-plugins-agent-choice-fail-fast-fallback)).
    - Match the model's reference semantics (reduction dtype, rounding point, epsilon placement, weight offset); higher-than-reference precision is a separate variant.
 4. **Measure rigorously**: Screen on captured operands; benchmark kept variants + baseline on captured, random, and edge shapes with ≥2 real repeats and paired timings on the same host/session (no offline proxies or duplicated outputs). Omit `bound` in `kernel_check.py` to use the same default $c \cdot u(\text{dtype}) \cdot \sqrt{\text{reduction}}$ formula as `operator_verdict.py`; pass an explicit `bound` when diagnosis used a custom bound or justified override.
 5. **Iterate within budget**: Stay within `operator_optimize.max_attempts` and granted accelerator hours; keep every attempt's source, spec, and report.

@@ -9,20 +9,27 @@ Keep the framework's call site intact and replace only the operator behind it in
 | vLLM-Ascend | Layer `forward_oot`, or its registered `torch.ops` call | `triton-ascend`, Ascend C |
 | Transformers | Modeling class method or kernel hook | Triton, CUDA, Ascend C |
 
-## Optional `cannbot` interface (Ascend NPU)
+## Optional efficiency plugins (agent choice, fail-fast fallback)
 
-Like `msprobe` for layerwise capture, `cannbot` is an optional Ascend kernel optimization backend with no hard runtime dependency. Use it only on Ascend NPU when available in the authorized environment:
+Probe available environment tools first with `python -B -m tools.discover_plugins --stage operator-optimize --case-dir .` (never assume a plugin is installed). The agent decides freely between the default hand-written path and optional plugins—take the default path directly for simple ops, fall back immediately after 1 plugin/install failure, and **always** verify returned code through NumericBridge's own `kernel_check.py` and `acceptance.py`.
 
-| Situation | Generator |
-|---|---|
-| Ascend NPU with `cannbot` available (CLI / MCP / skill) | Optional `cannbot` via [`cannbot_handoff.py`](../scripts/cannbot_handoff.py) |
-| Ascend NPU without `cannbot`, or simple elementwise/reduction ops | Direct `triton-ascend`, Ascend C, or `torch_npu` custom op |
-| GPU (CUDA / Triton) | Direct Triton or CUDA extension |
+| Priority | Tool / backend | Scope & when to choose | Interface / install policy |
+|---|---|---|---|
+| **0. Profile digest** | `msProf` / PyTorch Profiler / `nsys` | Large traces (>50 KB) → condense to Top-10 hotspots & Cube/Vector/Comm share before picking targets | `python -B -m tools.summarize_profile --input TRACE` (`preinstalled_only`) |
+| **1. Drop-in op** | `FlagGems` | Ready-made cross-chip Triton op (GPU + Ascend NPU) before writing a custom kernel | `pip_no_deps_guarded` (only with `routine-setup` and zero `torch`/`torch_npu` drift; re-check `check_env_parity.py`) |
+| **2. Single-op kernel** | `CANNBot` (Ascend NPU) | Complex single slow/inaccurate Ascend op needing automated Ascend C / `triton-ascend` candidates | [`cannbot_handoff.py`](../scripts/cannbot_handoff.py) (`preinstalled_only`) |
+| **3. Training graph** | `TrainBridge` (Ascend NPU) | Whole-graph training fusion/throughput recovery guided by GPU `torch.compile` IR + profile hotspots | [`trainbridge_handoff.py`](../scripts/trainbridge_handoff.py) (`clone_private_only` under `<case_dir>/plugins/`) |
+| **Default** | Direct Triton / CUDA / `triton-ascend` / Ascend C | Simple elementwise/reduction ops, GPU targets, or whenever plugins are absent/fail | Built-in default path |
 
-**Delegation flow:**
+**`cannbot` single-op delegation flow:**
 1. Export a bounded request from `handoff.json` (`python scripts/cannbot_handoff.py plan --handoff handoff.json --output-dir DIR [--bound X] [--max-attempts N] --output cannbot-request.json`), passing `--bound` explicitly from `operator-verdict.json` (since `handoff.json` does not carry `bound`) so `cannbot` receives exact shapes, operand SHA-256s, FP64 reference semantics, precision bound, and attempt budget.
 2. Run `cannbot` strictly inside the case-private directory; never modify shared images or system CANN toolchains.
 3. Convert `candidates.json` into a `kernel_check.py` spec (`python scripts/cannbot_handoff.py ingest --request REQ --candidates CAND --base-spec SPEC --output OUT`), replace any `cannbot`-reported `timing_ms` with fresh interleaved same-session timings matching baseline's sample count, and run `kernel_check.py` + native end-to-end checks. Self-reported `cannbot` scores never replace NumericBridge verification.
+
+**`trainbridge` training-graph delegation flow:**
+1. Summarize NPU profiling data with `python -B -m tools.summarize_profile --input OP_SUMMARY.csv --output profile-summary.json` and export a bounded request (`python scripts/trainbridge_handoff.py plan --model MODEL --task sft|rl|diffusion-train --framework FW --output-dir DIR --gpu-evidence-json GPU_IR.json --profile-summary-json profile-summary.json --output trainbridge-request.json`).
+2. Run TrainBridge strictly inside `<case_dir>/plugins/` / `DIR`; never mutate shared images.
+3. Ingest returned candidates (`python scripts/trainbridge_handoff.py ingest --request REQ --result DIR/candidates.json --output trainbridge-ingest.json`), re-verify precision with `acceptance.py --profile <profile>` on frozen inputs, and measure fresh interleaved ABBA step timings. Self-reported speedups are never trusted.
 
 ## Rules
 
