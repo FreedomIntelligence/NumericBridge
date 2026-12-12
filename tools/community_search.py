@@ -185,12 +185,19 @@ def _related_rank(diff, case):
 def _canonical_lib_key(name, index):
     if not name:
         return ''
+    aliases = index.get('aliases', {}).get('library', {})
     k = _key(name)
-    alias = index.get('aliases', {}).get('library', {}).get(k)
-    return _key(alias) if alias else k
+    alias = aliases.get(k)
+    if alias:
+        return _key(alias)
+    if '/' in k:
+        short = k.rsplit('/', 1)[1]
+        alias = aliases.get(short)
+        return _key(alias) if alias else short
+    return k
 
 
-def _match_upstream_prs(case_id, issue_title, target_libs, issue_decision, solutions, upstream_by_case):
+def _match_upstream_prs(case_id, issue_title, target_libs, issue_decision, solutions, upstream_by_case, index, *, case_issue_count=1):
     prs = []
     seen = set()
     def add_pr(entry):
@@ -212,21 +219,23 @@ def _match_upstream_prs(case_id, issue_title, target_libs, issue_decision, solut
         if up.get('pr_url'):
             add_pr(dict(url=up['pr_url'], state=up.get('state') or 'unknown'))
     case_prs = (upstream_by_case or {}).get(case_id) or []
-    if len(case_prs) == 1:
-        # Attach a single case-level PR if its project/repo matches target_libs (or target_libs is empty).
-        pr = case_prs[0]
-        pr_keys = {_key(pr.get('project') or ''), _key((pr.get('repository') or '').split('/')[-1])} - {''}
-        if not target_libs or not pr_keys or target_libs.intersection(pr_keys):
+    stop = {'the', 'and', 'for', 'with', 'from', 'when', 'that', 'this', 'into', 'under', 'only', 'fix', 'use', 'add'}
+    issue_text = _key(issue_title + ' ' + ' '.join((s.get('title') or '') for s in solutions))
+    issue_tokens = {tok for tok in re.findall(r'[a-z0-9_]{3,}', issue_text) if tok not in stop}
+    for pr in case_prs:
+        pr_keys = {
+            _canonical_lib_key(pr.get('project') or '', index),
+            _canonical_lib_key(pr.get('repository') or '', index),
+        } - {''}
+        if target_libs and pr_keys and not target_libs.intersection(pr_keys):
+            continue
+        if len(case_prs) == 1 and case_issue_count <= 1:
             add_pr(pr)
-    elif case_prs:
-        issue_tokens = set(re.findall(r'[a-z0-9_]{3,}', _key(issue_title)))
-        for pr in case_prs:
-            pr_keys = {_key(pr.get('project') or ''), _key((pr.get('repository') or '').split('/')[-1])} - {''}
-            if target_libs and pr_keys and not target_libs.intersection(pr_keys):
-                continue
-            pr_tokens = set(re.findall(r'[a-z0-9_]{3,}', _key(pr.get('title') or '')))
-            if len(issue_tokens.intersection(pr_tokens)) >= 2:
-                add_pr(pr)
+            continue
+        pr_tokens = {tok for tok in re.findall(r'[a-z0-9_]{3,}', _key(pr.get('title') or '')) if tok not in stop}
+        min_overlap = 1 if (len(case_prs) == 1 or len(pr_tokens) <= 3) else 2
+        if len(issue_tokens.intersection(pr_tokens)) >= min_overlap:
+            add_pr(pr)
     return prs
 
 
@@ -336,7 +345,10 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
             title = (issue.get('title') if issue else linked_sols[0].get('title')) or case['title']
             issue_id = issue['id'] if issue else linked_sols[0]['id']
             cdec = (issue.get('contribution_decision') if issue else None) or {}
-            prs = _match_upstream_prs(case['id'], title, effective_lib_keys, cdec, linked_sols, upstream_by_case)
+            prs = _match_upstream_prs(
+                case['id'], title, effective_lib_keys, cdec, linked_sols, upstream_by_case, index,
+                case_issue_count=len(entries),
+            )
 
             differing = []
             if req_hw and not hw_match:

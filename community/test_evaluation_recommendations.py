@@ -327,17 +327,17 @@ class EvaluationRecommendationTests(unittest.TestCase):
 
         add_case('case-a-axolotl', 'eval-ax', 'Axolotl FP8 probe', 'NVIDIA H200', 'LiquidAI/LFM2.5-1.2B-Base', 'Axolotl', 'sft',
                  {'id': 'iss-ax', 'title': 'Axolotl FP8 capability probe raises'},
-                 {'id': 'cand-ax', 'title': 'Guard Axolotl FP8 probe', 'library': 'Axolotl'})
+                 {'id': 'cand-ax', 'title': 'Guard Axolotl FP8 probe', 'library': 'axolotl-ai-cloud/axolotl'})
         add_case('case-p-peft', 'eval-peft', 'PEFT safe Linear merge', 'Ascend 910C', 'Qwen/Qwen2.5-0.5B-Instruct', 'PEFT', 'sft',
                  {'id': 'iss-peft', 'title': 'PEFT safe Linear merge rounds LoRA delta'},
-                 {'id': 'cand-peft', 'title': 'Preserve FP32 delta in PEFT safe merge', 'library': 'PEFT'})
+                 {'id': 'cand-peft', 'title': 'Preserve FP32 delta in PEFT safe merge', 'library': 'huggingface/peft'})
         add_case('case-o-openrlhf', 'eval-openrlhf', 'OpenRLHF optional vLLM', 'Ascend 910C', 'Qwen/Qwen3-0.6B', 'OpenRLHF', 'rl',
                  {'id': 'iss-openrlhf', 'title': 'Eager OpenRLHF trainer import depends on disabled vLLM'},
-                 {'id': 'cand-openrlhf', 'title': 'Defer optional vLLM imports in OpenRLHF', 'library': 'OpenRLHF'})
+                 {'id': 'cand-openrlhf', 'title': 'Defer optional vLLM imports in OpenRLHF', 'library': 'OpenRLHF/OpenRLHF'})
         add_case('case-q1-stock', 'eval-qwen35-stock', 'Qwen3.5 LLaMA-Factory stock eval', 'NVIDIA H200', 'Qwen/Qwen3.5-0.8B', 'LLaMA-Factory', 'sft')
         add_case('case-q2-defect', 'eval-qwen35-defect', 'Qwen3.5 gated delta FP32', 'Ascend 910C', 'Qwen/Qwen3.5-0.8B', 'LLaMA-Factory', 'sft',
                  {'id': 'iss-qwen35', 'title': 'Fix torch_chunk_gated_delta_rule FP32 under autocast'},
-                 {'id': 'cand-qwen35', 'title': 'Preserve FP32 in gated_delta fallback', 'library': 'Transformers'})
+                 {'id': 'cand-qwen35', 'title': 'Preserve FP32 in gated_delta fallback', 'library': 'huggingface/transformers'})
 
         (self.site / 'data/relations.json').write_text(json.dumps({
             'schema_version': 1, 'entities': entities, 'links': links
