@@ -36,9 +36,19 @@ class DiscoverPluginsTests(unittest.TestCase):
             self.assertEqual(report['kind'], 'plugin-discovery')
             self.assertEqual(report['decision_policy'], 'agent_choice_with_fail_fast_fallback')
             self.assertEqual(set(report['available_ids']), {'ascendbridge', 'msprof', 'flaggems'})
+            # Zero/low-overhead preinstalled plugins are default_on; heavy or clone/install plugins stay opt_in
+            self.assertEqual(set(report['default_active_ids']), {'msprof', 'flaggems'})
+            self.assertIn('ascendbridge', report['selective_opt_in_ids'])
+            self.assertIn('trainbridge', report['selective_opt_in_ids'])
+            self.assertIn('cannbot', report['selective_opt_in_ids'])
+            self.assertEqual(report['builtin_default_on'], ['tools/summarize_log.py', 'tools/summarize_profile.py'])
             # Only clone_private_only / pip_no_deps_guarded missing plugins appear in installable_ids
             self.assertEqual(set(report['installable_ids']), {'msprobe', 'trainbridge'})
             by_id = {p['id']: p for p in report['plugins']}
+            self.assertEqual(by_id['msprof']['activation_mode'], 'default_on')
+            self.assertEqual(by_id['flaggems']['activation_mode'], 'default_on')
+            self.assertEqual(by_id['ascendbridge']['activation_mode'], 'opt_in')
+            self.assertEqual(by_id['triton-ascend']['footprint'], 'heavy_toolchain_or_service')
             self.assertEqual(by_id['triton-ascend']['install_policy'], 'preinstalled_only')
             self.assertEqual(by_id['cannbot']['install_policy'], 'preinstalled_only')
             self.assertEqual(by_id['flaggems']['version'], '2.1.0')
