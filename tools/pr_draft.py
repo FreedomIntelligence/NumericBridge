@@ -454,7 +454,7 @@ def scaffold(decision, sections, upstream=None, guidance_urls=(), repo=None, ref
     if repo_info is not None and repo_info['requires_dco']:
         if 'Signed-off-by' not in body_text and 'dco' not in body_text.lower():
             body_text += '\n## DCO Sign-off\n\nRequires `git commit -s` (`Signed-off-by`) on upstream filing.\n'
-    if NUMERICBRIDGE_REPO_URL not in body_text:
+    if NUMERICBRIDGE_HOME_URL not in body_text and NUMERICBRIDGE_REPO_URL not in body_text:
         body_text += '\n' + _provenance_footer(credit)
     return dict(
         kind='upstream_pr_draft',
@@ -523,7 +523,7 @@ def check(document):
         if isinstance(reqs, dict) and reqs.get('checked') and 'commit' in reqs and not (
                 reqs.get('pr_templates') or reqs.get('contributing_files')):
             problems.append('repository_template draft needs guidance_urls or contribution_requirements files')
-    if 'template_source' in document and NUMERICBRIDGE_REPO_URL not in body:
+    if 'template_source' in document and NUMERICBRIDGE_HOME_URL not in body and NUMERICBRIDGE_REPO_URL not in body:
         problems.append('missing NumericBridge project attribution link in body_markdown')
     doc_credit = document.get('attribution')
     if isinstance(doc_credit, dict) and doc_credit.get('mode') in ('github', 'nickname'):
