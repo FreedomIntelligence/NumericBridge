@@ -103,8 +103,8 @@ def normalize_request(request, index):
         raise ValueError('version requires library')
     if values['model_size'] and not values['model']:
         raise ValueError('model_size requires model')
-    if values['task'] and values['task'] not in ('inference', 'sft', 'rl'):
-        raise ValueError('task must be inference, sft or rl')
+    if values['task'] and values['task'] not in ('inference', 'sft', 'rl', 'diffusion'):
+        raise ValueError('task must be inference, sft, rl or diffusion')
     return values
 
 
@@ -140,8 +140,24 @@ def _case_result(case, configurations, differences=None, *, all_issues=False):
                 content=deepcopy(case.get('content', {})),
                 source=deepcopy(case['source']), evidence=deepcopy(case['evidence']),
                 configurations=[_configuration(c) for c in configurations],
-                issues=deepcopy([i for i in case['issues'] if all_issues or record_ids.intersection(i['record_ids'])]),
+                issues=deepcopy([i for i in case['issues']
+                                 if all_issues or not i.get('record_ids') or record_ids.intersection(i['record_ids'])]),
                 solutions=deepcopy(case['solutions']), differences=differences or [])
+
+
+def _match_rank(case):
+    solutions = case.get('solutions') or []
+    has_verified_solution = any(
+        s.get('verification_summary') or s.get('verification_ids') or s.get('solution_type') == 'upgrade'
+        for s in solutions
+    )
+    has_solution = bool(solutions)
+    has_confirmed_issue = any(i.get('classification') == 'confirmed-defect' for i in (case.get('issues') or []))
+    latest_date = max((int(c['date'].replace('-', '')) for c in (case.get('configurations') or [])
+                       if isinstance(c.get('date'), str) and len(c['date']) == 10 and c['date'].replace('-', '').isdigit()),
+                      default=0)
+    return (0 if has_verified_solution else 1 if has_solution else 2,
+            0 if has_confirmed_issue else 1, -latest_date, case['id'])
 
 
 def search(index, request, *, limit=20, offset=0, related_limit=0,
@@ -216,6 +232,7 @@ def search(index, request, *, limit=20, offset=0, related_limit=0,
         gaps.add('insufficient-recommendation-evidence')
     status = ('needs-input' if missing else 'matched' if matches else 'no-keyword-match' if configuration_count
               else 'related-only' if related else 'no-records')
+    matches.sort(key=_match_rank)
     return dict(kind='community-search', schema_version=1, normalized_request=normalized, missing_input=missing, status=status,
                 snapshot=dict(sources=deepcopy(index['sources']), policy_version=index['policy_version'],
                               observation_date=index['observation_date']),

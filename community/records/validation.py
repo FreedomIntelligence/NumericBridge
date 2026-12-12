@@ -128,7 +128,7 @@ def validate_evaluations(site):
                      'common', 'differences', 'comparisons', 'notes', 'evidence', 'archive'):
             if name not in record:
                 raise ValueError(f'{record["id"]}: missing {name}')
-        if record['task'] not in ('inference', 'sft', 'rl') or record['status'] not in ('completed', 'partial'):
+        if record['task'] not in ('inference', 'sft', 'rl', 'diffusion') or record['status'] not in ('completed', 'partial'):
             raise ValueError('Invalid evaluation task/status')
         if not record['title'] or not record['summary'] or not all(record['model'].get(k) for k in ('name', 'revision')):
             raise ValueError('Evaluation needs title, summary and model identity')
@@ -259,7 +259,7 @@ def validate_upstream(site):
         if item.get('forge') not in ('github', 'gitcode', 'gitlab'):
             raise ValueError(f'{identity}: invalid forge')
         _check_https_url(item.get('url'), f'{identity}.url')
-        if item.get('task') not in (None, 'inference', 'sft', 'rl'):
+        if item.get('task') not in (None, 'inference', 'sft', 'rl', 'diffusion'):
             raise ValueError(f'{identity}: invalid task')
         hardware = item.get('hardware')
         if not isinstance(hardware, list) or any(not isinstance(h, str) or not h.strip() for h in hardware):

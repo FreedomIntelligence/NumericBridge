@@ -30,6 +30,9 @@ LIBRARIES = {
     'torch_npu': ['torch-npu', 'TorchNPU', 'torch_npu'],
     'vLLM': ['vllm'], 'vllm_ascend': ['vllm-ascend', 'vllm_ascend', 'vLLM-Ascend selected source'],
     'Transformers': ['transformers', 'huggingface transformers'], 'PEFT': ['peft'], 'TRL': ['trl'],
+    'Accelerate': ['accelerate'], 'Axolotl': ['axolotl'], 'Diffusers': ['diffusers'],
+    'FlashInfer': ['flashinfer'], 'MindSpeed-LLM': ['mindspeed-llm', 'mindspeed_llm'],
+    'ROLL': ['roll', 'alibaba/roll'], 'Slime': ['slime'],
     'ms-swift': ['ms_swift', 'ms-swift'], 'LLaMA-Factory': ['llamafactory', 'llama-factory', 'llama_factory'],
     'verl': ['verl', 'VeRL'], 'OpenRLHF': ['openrlhf'], 'SGLang': ['sglang'],
     'NeMo RL': ['nemo-reinforcer'],
@@ -132,6 +135,78 @@ def _complete(coverage):
                 and r['expected'] >= 0 and r['observed'] == r['expected'] for r in rows))
 
 
+def _clip(value, limit=320):
+    if not isinstance(value, str):
+        return ''
+    cleaned = ' '.join(value.split())
+    return cleaned if len(cleaned) <= limit else cleaned[:limit - 1].rstrip() + '…'
+
+
+def _read_submission_evidence(site, record, pointer=None):
+    """Read a pinned public submission JSON referenced by an entity, verifying its SHA-256."""
+    details = record.get('details') or {}
+    refs = details.get('sources') or record.get('evidence') or []
+    for ref in refs:
+        if not isinstance(ref, dict):
+            continue
+        rel = ref.get('file')
+        if not isinstance(rel, str) or not rel.startswith('evidence/submissions/') or not rel.endswith('.json'):
+            continue
+        if pointer is not None and ref.get('pointer') and ref.get('pointer') != pointer:
+            continue
+        path = (site / rel).resolve()
+        try:
+            path.relative_to((site / 'evidence/submissions').resolve())
+        except ValueError:
+            continue
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        expected = ref.get('sha256')
+        if isinstance(expected, str) and hashlib.sha256(raw).hexdigest() != expected:
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _solution_upstream_status(solution, *, has_verification=False):
+    stype = solution.get('solution_type')
+    upstream = solution.get('upstream') if isinstance(solution.get('upstream'), dict) else {}
+    target = solution.get('target') if isinstance(solution.get('target'), dict) else {}
+    fixed_in = upstream.get('fixed_in') or (
+        (target.get('version') or target.get('commit')) if stype == 'upgrade' else None
+    )
+    if stype == 'upgrade' or fixed_in:
+        return dict(
+            state='fixed_upstream',
+            fixed_upstream=True,
+            fixed_in=fixed_in,
+            label=(f'Fixed upstream in {fixed_in} (upgrade recommended)' if fixed_in
+                   else 'Fixed upstream (upgrade recommended)'),
+        )
+    if stype in ('configuration', 'numerical-policy'):
+        return dict(
+            state='community_workaround',
+            fixed_upstream=False,
+            fixed_in=None,
+            label='Community-verified configuration / precision policy (upstream stock behavior unchanged)',
+        )
+    verified_note = ('community patch verified in scope'
+                     if (has_verification or solution.get('evidence_level') == 'runtime-tested-in-scope')
+                     else 'community patch candidate')
+    return dict(
+        state='not_fixed_upstream',
+        fixed_upstream=False,
+        fixed_in=None,
+        label=f'Not yet fixed upstream ({verified_note})',
+    )
+
+
 def compile_index(catalog):
     """Build metadata from explicit members and same-runtime verification links only."""
     rows = { (r['kind'], r['id']): catalog.get(r['kind'], r['id']) for r in catalog.index()
@@ -175,6 +250,32 @@ def compile_index(catalog):
                                          and link['from'] == dict(kind=kind, id=identity)]
                 solution['verification_ids'] = [link['from']['id'] for link in links if link['relation'] == 'verifies'
                                                 and link['to'] == dict(kind=kind, id=identity)]
+                ev_doc = _read_submission_evidence(catalog.site, rows[(kind, identity)]['record'])
+                if isinstance(ev_doc, dict):
+                    if isinstance(ev_doc.get('change'), str) and ev_doc['change'].strip():
+                        solution['change'] = _clip(ev_doc['change'], 400)
+                        if not solution.get('summary'):
+                            solution['summary'] = solution['change']
+                    ver = ev_doc.get('verification')
+                    if isinstance(ver, dict):
+                        metrics = [
+                            dict(id=m['id'], before=m['before'], after=m['after'], unit=m['unit'])
+                            for m in (ver.get('metrics') or [])
+                            if isinstance(m, dict) and {'id', 'before', 'after', 'unit'} <= set(m)
+                        ]
+                        baseline = ver.get('baseline') if isinstance(ver.get('baseline'), dict) else {}
+                        patched = ver.get('patched') if isinstance(ver.get('patched'), dict) else {}
+                        solution['verification_summary'] = dict(
+                            execution=ver.get('execution'),
+                            scope=_clip(ev_doc.get('scope') or '', 240),
+                            baseline=dict(verdict=baseline.get('verdict'),
+                                          summary=_clip(baseline.get('summary') or '', 240)),
+                            patched=dict(verdict=patched.get('verdict'),
+                                         summary=_clip(patched.get('summary') or '', 240)),
+                            metrics=metrics,
+                        )
+                has_ver = bool(solution['verification_ids'] or solution.get('verification_summary'))
+                solution['upstream_status'] = _solution_upstream_status(solution, has_verification=has_ver)
                 case['solutions'].append(solution)
             elif kind == 'issue':
                 issue = entity(kind, identity)
@@ -186,6 +287,16 @@ def compile_index(catalog):
                 issue['record_ids'] = list(dict.fromkeys(link['to']['id'] for link in links
                     if (link['relation'] == 'documents' and link['from'] == endpoint)
                     or (link['relation'] == 'measures' and link['from'] in verifications)))
+                ev_doc = _read_submission_evidence(catalog.site, rows[(kind, identity)]['record'])
+                if isinstance(ev_doc, dict):
+                    for field in ('trigger', 'observed', 'expected'):
+                        if isinstance(ev_doc.get(field), str) and ev_doc[field].strip():
+                            issue[field] = _clip(ev_doc[field], 320)
+                    if not issue.get('summary') and issue.get('observed'):
+                        issue['summary'] = issue['observed']
+                    cdec = ev_doc.get('contribution_decision')
+                    if isinstance(cdec, dict) and cdec.get('decision'):
+                        issue['contribution_decision'] = deepcopy(cdec)
                 case['issues'].append(issue)
             if kind not in ('comparison', 'repair'):
                 continue
@@ -310,8 +421,44 @@ def compile_index(catalog):
                     if not config['recommendations']:
                         gaps.append('no-supported-original-workload-solution')
                 case['configurations'].append(config)
+        # Synthesize an upgrade solution for any legacy/v5 fixed_upstream issue without an explicit upgrade candidate.
+        existing_upgrade_issues = {
+            iid for s in case['solutions'] if s.get('solution_type') == 'upgrade'
+            for iid in s.get('issue_ids', [])
+        }
+        for issue in case['issues']:
+            cdec = issue.get('contribution_decision') or {}
+            if cdec.get('decision') == 'fixed_upstream' and cdec.get('fixed_in') and issue['id'] not in existing_upgrade_issues:
+                fixed_in = str(cdec['fixed_in']).strip()
+                lib_name = (row['details'].get('request') or {}).get('framework') or 'upstream'
+                is_sha = bool(re.fullmatch(r'[a-f0-9]{40}', fixed_in))
+                synthesized = dict(
+                    id=f"{issue['id']}-upgrade",
+                    title=f'Upgrade {lib_name} to {fixed_in}',
+                    summary=_clip(cdec.get('reason') or f'Fixed upstream in {fixed_in}.', 320),
+                    content={},
+                    solution_type='upgrade',
+                    target=dict(library=lib_name,
+                                version=None if is_sha else fixed_in,
+                                commit=fixed_in if is_sha else None),
+                    evidence_level='source-inspected',
+                    decision='not-recorded',
+                    source=deepcopy(issue['source']),
+                    evidence=deepcopy(issue['evidence']),
+                    issue_ids=[issue['id']],
+                    verification_ids=[],
+                )
+                synthesized['upstream_status'] = _solution_upstream_status(synthesized)
+                case['solutions'].append(synthesized)
         texts = [case['id'], case['title'], case['scope'], json.dumps(content, ensure_ascii=False),
-                 *[s['title'] for s in case['solutions']], *[i['title'] for i in case['issues']]]
+                 *[s['title'] for s in case['solutions']],
+                 *[s.get('change', '') for s in case['solutions']],
+                 *[s.get('summary', '') for s in case['solutions']],
+                 *[(s.get('upstream_status') or {}).get('fixed_in') or '' for s in case['solutions']],
+                 *[i['title'] for i in case['issues']],
+                 *[i.get('trigger', '') for i in case['issues']],
+                 *[i.get('observed', '') for i in case['issues']],
+                 *[i.get('expected', '') for i in case['issues']]]
         for config in case['configurations']:
             texts.extend([config['model'], config['model_architecture'], config['model_group'], config['model_size'], config['hardware'], *config['tasks']])
             texts.extend(lib['name'] + ' ' + (lib.get('version') or '') for lib in config['libraries'])
@@ -327,7 +474,9 @@ def compile_index(catalog):
     for field, aliases in alias_sets.items():
         index['aliases'][field] = {key: next(iter(names)) for key, names in sorted(aliases.items()) if len(names) == 1}
     index['aliases']['task'] = {'推理': 'inference', 'infer': 'inference', 'inference': 'inference',
-                                '监督微调': 'sft', 'sft': 'sft', 'rl': 'rl', '强化学习': 'rl'}
+                                '监督微调': 'sft', 'sft': 'sft', 'rl': 'rl', '强化学习': 'rl',
+                                'diffusion': 'diffusion', '扩散': 'diffusion', 'video': 'diffusion',
+                                '视频': 'diffusion', 'dit': 'diffusion'}
     for file in ('evaluations.json', 'repairs.json', 'relations.json'):
         raw = (catalog.site / 'data' / file).read_bytes()
         source_hash = hashlib.sha256(raw).hexdigest()

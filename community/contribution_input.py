@@ -25,7 +25,7 @@ SettingName = Annotated[str, StringConstraints(pattern=r'^[a-zA-Z][a-zA-Z0-9_ .-
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 HardwareName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Number = Annotated[float, Field(allow_inf_nan=False)] | int
-Task = Literal['inference', 'sft', 'rl']
+Task = Literal['inference', 'sft', 'rl', 'diffusion']
 ExecutionMode = Literal['stock', 'patched', 'operator_policy']
 _HARDWARE_SPEC_NOISE = re.compile(r'\b(?:PCI\s*ID|MiB|GiB|MHz|TDP|classification|actual|comparison)\b|[;/]', re.I)
 
@@ -449,6 +449,33 @@ def compile_contribution(packet, credit, *, trusted_repos=None):
                            classification=item.classification, limitations=item.limitations)
             entities.append(dict(id=identity, kind='issue', scope=item.trigger, evidence=[ref], details=details))
             link('includes', ('case',case_id), ('issue',identity), item.trigger, ref)
+            if item.contribution_decision and item.contribution_decision.decision == 'fixed_upstream':
+                fixed_in = item.contribution_decision.fixed_in
+                primary_lib = item.setup.libraries[0]
+                is_sha = bool(re.fullmatch(r'[a-f0-9]{40}', fixed_in))
+                upgrade_id = f'{identity}-upgrade'
+                upgrade_details = dict(
+                    title=f'Upgrade {primary_lib.name} to {fixed_in}',
+                    sources=[ref | {'pointer': '/contribution_decision'}],
+                    solution_type='upgrade',
+                    target=dict(library=primary_lib.name,
+                                version=None if is_sha else fixed_in,
+                                commit=fixed_in if is_sha else None),
+                    applicability=item.trigger,
+                    evidence_level='source-inspected',
+                    decision='not-recorded',
+                    limitations=item.limitations,
+                )
+                if is_sha:
+                    upgrade_details['upstream'] = dict(
+                        affected=[primary_lib.version],
+                        fixed_in=fixed_in,
+                        fixed_commit=fixed_in,
+                    )
+                entities.append(dict(id=upgrade_id, kind='candidate', scope=item.trigger,
+                                     evidence=[ref], details=upgrade_details))
+                link('includes', ('case',case_id), ('candidate',upgrade_id), item.trigger, ref)
+                link('addresses', ('candidate',upgrade_id), ('issue',identity), item.trigger, ref)
         else:
             issue = issues[item.issue_id]
             v = item.verification

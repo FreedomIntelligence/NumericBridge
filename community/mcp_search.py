@@ -44,7 +44,7 @@ def register_search(server: MCPServer, index_path: Path, *, index_sha256: str | 
         hardware: LookupText,
         model: LookupText,
         library: LookupText,
-        task: Literal['inference', 'sft', 'rl'],
+        task: Literal['inference', 'sft', 'rl', 'diffusion'],
         version: LookupText | None = None,
         model_size: LookupText | None = None,
         query: LookupText | None = None,

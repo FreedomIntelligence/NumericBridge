@@ -41,8 +41,8 @@ def main():
         parser.error('--version requires --library')
     if args.model_size is not None and args.model is None:
         parser.error('--model-size requires --model')
-    if args.command == 'cases' and args.task is not None and args.task not in ('inference', 'sft', 'rl'):
-        parser.error('--task must be inference, sft or rl')
+    if args.command == 'cases' and args.task is not None and args.task not in ('inference', 'sft', 'rl', 'diffusion'):
+        parser.error('--task must be inference, sft, rl or diffusion')
     catalog = Catalog(args.site)
     if args.command == 'validate':
         if args.output is not None:

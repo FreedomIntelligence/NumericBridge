@@ -147,6 +147,102 @@ class EvaluationRecommendationTests(unittest.TestCase):
                 for projection in (summary, statistics):
                     self.assertEqual({k: v for k, v in projection.items() if k == 'recommendation_eligible'}, flag)
 
+    def test_v5_issues_solutions_metrics_upstream_status_and_fixed_upstream_search(self):
+        from hashlib import sha256
+        from community.records.search import compile_index
+
+        write_site(self.site, evaluation(id='eval-roll'))
+        # Write v5 submission evidence files for an issue (fixed_upstream) + a patch candidate (unmerged)
+        ev_dir = self.site / 'evidence' / 'submissions'
+        ev_dir.mkdir(parents=True, exist_ok=True)
+        issue_doc = {
+            'trigger': 'Multi-rank FSDP2 generate on PEFT LoRA actor',
+            'observed': 'DTensor mixing error at aten.mul.Tensor on rank 0',
+            'expected': 'Root FSDP2 hook gathers weights before child linear op',
+            'contribution_decision': {'decision': 'fixed_upstream', 'fixed_in': 'v0.5.0', 'reason': 'Fixed on main'},
+        }
+        issue_bytes = (json.dumps(issue_doc, indent=2) + '\n').encode('utf-8')
+        issue_path = 'evidence/submissions/v5-issue.json'
+        (self.site / issue_path).write_bytes(issue_bytes)
+        issue_sha = sha256(issue_bytes).hexdigest()
+
+        cand_doc = {
+            'change': 'Call register_fsdp_forward_method(model, "generate") after sharding',
+            'scope': '2-rank FSDP2 rollout on Ascend 910C and NVIDIA H200',
+            'verification': {
+                'execution': 'native',
+                'baseline': {'verdict': 'fail', 'summary': '2/2 ranks failed'},
+                'patched': {'verdict': 'pass', 'summary': '0/2 ranks failed'},
+                'metrics': [{'id': 'failed-ranks', 'before': 2, 'after': 0, 'unit': 'rank'}],
+            },
+        }
+        cand_bytes = (json.dumps(cand_doc, indent=2) + '\n').encode('utf-8')
+        cand_path = 'evidence/submissions/v5-cand.json'
+        (self.site / cand_path).write_bytes(cand_bytes)
+        cand_sha = sha256(cand_bytes).hexdigest()
+
+        rels_path = self.site / 'data' / 'relations.json'
+        rels = json.loads(rels_path.read_text(encoding='utf-8'))
+        rels['entities'].extend([
+            {
+                'id': 'v5-issue', 'kind': 'issue', 'scope': issue_doc['trigger'],
+                'evidence': [{'file': issue_path, 'sha256': issue_sha}],
+                'details': {'title': 'FSDP2 generate bypasses root hooks',
+                            'sources': [{'file': issue_path, 'sha256': issue_sha, 'pointer': '/observed'}],
+                            'classification': 'confirmed-defect', 'limitations': []},
+            },
+            {
+                'id': 'v5-cand', 'kind': 'candidate', 'scope': cand_doc['scope'],
+                'evidence': [{'file': cand_path, 'sha256': cand_sha}],
+                'details': {'title': 'Register generate with FSDP2',
+                            'sources': [{'file': cand_path, 'sha256': cand_sha, 'pointer': '/verification'}],
+                            'solution_type': 'patch',
+                            'target': {'library': 'vLLM', 'version': 'main', 'commit': 'a' * 40},
+                            'applicability': cand_doc['scope'],
+                            'evidence_level': 'runtime-tested-in-scope',
+                            'decision': 'not-recorded', 'limitations': []},
+            },
+        ])
+        rels['links'].extend([
+            {'id': 'inc-issue', 'relation': 'includes',
+             'from': {'kind': 'case', 'id': 'fixture-case'}, 'to': {'kind': 'issue', 'id': 'v5-issue'},
+             'scope': 'issue', 'evidence': [{'file': issue_path, 'sha256': issue_sha}]},
+            {'id': 'inc-cand', 'relation': 'includes',
+             'from': {'kind': 'case', 'id': 'fixture-case'}, 'to': {'kind': 'candidate', 'id': 'v5-cand'},
+             'scope': 'cand', 'evidence': [{'file': cand_path, 'sha256': cand_sha}]},
+            {'id': 'addr-cand', 'relation': 'addresses',
+             'from': {'kind': 'candidate', 'id': 'v5-cand'}, 'to': {'kind': 'issue', 'id': 'v5-issue'},
+             'scope': 'fix', 'evidence': [{'file': cand_path, 'sha256': cand_sha}]},
+        ])
+        rels_path.write_text(json.dumps(rels, indent=2) + '\n', encoding='utf-8')
+
+        index = compile_index(Catalog(self.site))
+        # Exact match must return v5 case-scoped issues AND keyword query hits observed/change text
+        req = dict(hardware=REQUEST['hardware'], model=REQUEST['model'],
+                   library=REQUEST['library'], task=REQUEST['task'], query='aten.mul.Tensor')
+        result = search(index, req)
+        self.assertEqual(result['status'], 'matched')
+        match = result['matches'][0]
+        self.assertEqual([i['id'] for i in match['issues']], ['v5-issue'])
+        self.assertIn('aten.mul.Tensor', match['issues'][0]['observed'])
+
+        sol_by_id = {s['id']: s for s in match['solutions']}
+        self.assertIn('v5-cand', sol_by_id)
+        self.assertEqual(sol_by_id['v5-cand']['verification_summary']['metrics'],
+                         [{'id': 'failed-ranks', 'before': 2, 'after': 0, 'unit': 'rank'}])
+        self.assertEqual(sol_by_id['v5-cand']['upstream_status']['state'], 'not_fixed_upstream')
+        self.assertFalse(sol_by_id['v5-cand']['upstream_status']['fixed_upstream'])
+
+        # fixed_upstream issue automatically synthesizes a retrievable upgrade solution
+        self.assertIn('v5-issue-upgrade', sol_by_id)
+        self.assertEqual(sol_by_id['v5-issue-upgrade']['solution_type'], 'upgrade')
+        self.assertTrue(sol_by_id['v5-issue-upgrade']['upstream_status']['fixed_upstream'])
+        self.assertEqual(sol_by_id['v5-issue-upgrade']['upstream_status']['fixed_in'], 'v0.5.0')
+
+        # Diffusion task is accepted by search normalization
+        diff_res = search(index, dict(hardware='Ascend 910C', model='H3', library='Diffusers', task='diffusion'))
+        self.assertEqual(diff_res['normalized_request']['task'], 'diffusion')
+
 
 if __name__ == '__main__':
     unittest.main()

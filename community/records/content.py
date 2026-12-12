@@ -21,7 +21,7 @@ def validate_content(value):
             raise ValueError(f'content {field} requires zh/en text up to {maximum} characters')
     if 'workflows' in value:
         workflows = value['workflows']
-        if (not isinstance(workflows, list) or any(task not in ('inference', 'sft', 'rl') for task in workflows)
+        if (not isinstance(workflows, list) or any(task not in ('inference', 'sft', 'rl', 'diffusion') for task in workflows)
                 or len(workflows) != len(set(workflows))):
             raise ValueError('content workflows requires distinct inference/sft/rl values')
     return deepcopy(value)

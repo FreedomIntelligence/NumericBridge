@@ -247,7 +247,7 @@ class Catalog:
                      'case request requires hardware, model, framework, task and goal')
             _require(all(v is None or isinstance(v, str) and bool(v.strip()) for v in request.values()),
                      'request values must be text or null')
-            _require(request['task'] in (None, 'inference', 'sft', 'rl'), 'invalid case task')
+            _require(request['task'] in (None, 'inference', 'sft', 'rl', 'diffusion'), 'invalid case task')
             if 'category' in details:
                 _require(details['category'] in ('precision-evaluation', 'repair-investigation', 'workflow-benchmark'),
                          'invalid case category')
