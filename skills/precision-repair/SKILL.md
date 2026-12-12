@@ -7,6 +7,8 @@ description: Diagnose reproducible failures of supported native paths and numeri
 
 Run tools from this skill directory. Each tool's `--help` gives its interface. Load only the stage reference needed for your current phase to keep context lean:
 
+<phase_routing>
+
 | Phase | Playbook | Primary tools |
 |---|---|---|
 | 1. Triage, boundary localization & causal replay | [stage-localize.md](references/stage-localize.md) | [triage](scripts/triage.py), [localize](scripts/localize.py), [replay](scripts/replay.py), [diagnosis_state](scripts/diagnosis_state.py), [diagnostic_round](scripts/diagnostic_round.py), [operator_verdict](scripts/operator_verdict.py) |
@@ -14,7 +16,15 @@ Run tools from this skill directory. Each tool's `--help` gives its interface. L
 | 3. Patch, focused regression & original-workload verification | [stage-patch-verify.md](references/stage-patch-verify.md) | [replay](scripts/replay.py), [upstream_status](../precision-compare/scripts/upstream_status.py), [pr_draft](../precision-compare/scripts/pr_draft.py) |
 | 4. Contribution decisions & audit | [stage-decisions.md](references/stage-decisions.md) | [diagnosis_state](scripts/diagnosis_state.py), [upstream-pr-format](references/upstream-pr-format.md) |
 
-When running verbose tests (`pytest`, training or NPU logs), pipe output through `python -B -m tools.summarize_log --save-raw <path>.log` so full logs stay on disk while stdout returns a compact failure/tail digest.
+</phase_routing>
+
+<guardrails>
+
+- **Compact logs**: Pipe verbose tests (`pytest`, training, or NPU logs) through `python -B -m tools.summarize_log --save-raw <path>.log` so full logs stay on disk while stdout stays compact.
+- **Acceptance integrity**: A focused red/green pass never changes original acceptance—verify fixes on the original workload under the frozen criterion.
+- **Upstream boundary**: Draft PRs strictly against real maintained upstream branches and submit only to NumericBridge intake; never open upstream PRs directly from the workflow.
+
+</guardrails>
 
 ## Diagnose
 
@@ -39,6 +49,8 @@ Follow [stage-patch-verify.md](references/stage-patch-verify.md) to evaluate the
 
 ## Declare contribution decisions
 
+<completion_gate>
+
 Before local delivery, give every confirmed or blocked hypothesis one decision and pass `diagnosis_state.py audit`:
 
 ```sh
@@ -53,3 +65,5 @@ python scripts/diagnosis_state.py decisions --state diagnosis.json --output resu
 ```
 
 Read [stage-decisions.md](references/stage-decisions.md) for ownership definitions, upstream-state routing (`pr_draft_main`, `record_only` / `fixed_upstream`, `backport_draft`), numerical-policy rules, and audit checks.
+
+</completion_gate>

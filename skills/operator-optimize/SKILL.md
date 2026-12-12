@@ -14,6 +14,8 @@ Run tools from this skill directory (`--help` shows CLI options). Read [handoff.
 
 ## Entry
 
+<entry_gate>
+
 Enter only after diagnosis localizes one operator and runs `precision-repair`'s `operator_verdict.py` on captured operands (an original-workload `gap` alone does not trigger entry):
 
 | Local FP64 reading | Action |
@@ -21,6 +23,8 @@ Enter only after diagnosis localizes one operator and runs `precision-repair`'s 
 | `a_deviates`, `b_deviates`, or `shared_policy` (outside bound) | **Required** (regardless of `operator_optimize.enabled`) |
 | `not_the_source` (within bound) + `operator_optimize.enabled` | **Optional**: move closer to FP64 |
 | `not_the_source` + disabled | **Skip**: continue diagnosing any unexplained failure |
+
+</entry_gate>
 
 ## Optimize
 
@@ -36,12 +40,18 @@ Enter only after diagnosis localizes one operator and runs `precision-repair`'s 
 
 ### Hard rules
 
+<guardrails>
+
 - **Target FP64, never the peer platform**: Matching the peer stack only copies its rounding errors.
 - **Success criteria**: Required optimization passes when a variant is within bound and no worse than the slow fix on all checked shapes (end-to-end effect is measured and reported; acceptance need not pass). Optional optimization succeeds when it moves its side closer to FP64 end to end.
 - **Keep precision wins**: Do not discard an in-bound variant solely for being slower; record screened-out attempts and reasons. If none meets the bound, report the best variant, remaining distance, and next idea.
 - **Strict isolation**: Install toolchains/kernels only in case-private environments and load as operator overrides—never edit shared images, drivers, or system packages (missing case-private toolchain = access blocker).
 
+</guardrails>
+
 ## Deliver a round
+
+<delivery_contract>
 
 Package with [operator_optimization.py](../precision-compare/scripts/operator_optimization.py). For sharing rules, see [community-records.md](../precision-compare/references/community-records.md#operator-variants).
 
@@ -52,3 +62,5 @@ Package with [operator_optimization.py](../precision-compare/scripts/operator_op
 | `handoff_open` | Use when coverage, timing, or end-to-end results are missing; keep measurements and name the next missing check. |
 | `round_delivered` | Use when required measurements exist; include baseline + kept changes with `end_to_end` (`status=measured`, `verdict`, `evidence`, numeric metrics). Never conflate measured failures with missing checks. |
 | Drafts & delivery | Draft only verified source that improves toward reference and applies cleanly (mark unverified checks pending). Deliver current evidence immediately; original acceptance stays separate and server owns precision tiers/recommendations. |
+
+</delivery_contract>

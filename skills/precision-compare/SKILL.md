@@ -28,10 +28,18 @@ Start from the confirmed workload, reference, observation points, and existing e
 
 ## Judge
 
+<acceptance_gate>
+
 Judge every formal comparison with [acceptance.md](references/acceptance.md) (`--profile nb-default-v1` or `nb-diffusion-v1`, `--noise-for`, `--exact-report`) and follow its exact route: `pass`/`gap` → deliver, `fail` → diagnose, `noise_limited` → stabilize, `incomplete` → recover capture.
 
+</acceptance_gate>
+
 ## Tool use
+
+<guardrails>
 
 - Export via `python -B -m scripts install` to bundle shared `tools/` once inside Compare.
 - Array comparators require Python 3.10+ and NumPy; native capture uses the workload's runtime.
 - Pick the right [comparator](references/comparison.md#tools) and keep coordinates, masks, shifts, and state inside adapters. Query interfaces via [tool_help.py](scripts/tool_help.py) (`--list` / `--full`). Recompute downstream reports whenever underlying evidence changes.
+
+</guardrails>
