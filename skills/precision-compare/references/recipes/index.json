@@ -107,7 +107,7 @@
       "id": "diffusion-generation-all",
       "hardware_families": ["nvidia", "ascend", "cpu"],
       "tasks": ["inference"],
-      "frameworks": ["diffusers", "dit", "minimax-h3", "wan", "hunyuanvideo", "comfyui"],
+      "frameworks": ["diffusers", "sglang-diffusion", "vllm-omni", "xdit", "mindie-sd", "comfyui", "pytorch", "dit", "minimax-h3", "wan", "hunyuanvideo"],
       "profile": "nb-diffusion-v1",
       "status": "standard",
       "doc": "diffusion-generation.md",

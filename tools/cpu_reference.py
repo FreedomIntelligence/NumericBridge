@@ -29,12 +29,16 @@ ACCELERATOR_ONLY_FRAMEWORKS = frozenset({
     'vllm', 'vllm-ascend', 'vllm_ascend', 'sglang', 'tensorrt-llm', 'trt-llm',
     'mindie', 'mindie-llm', 'lmdeploy', 'mindspeed', 'mindspeed-llm',
     'flashinfer', 'megatron', 'megatron-lm', 'slime', 'verl', 'openrlhf',
+    'sglang-diffusion', 'vllm-omni', 'xdit', 'mindie-sd',
 })
 NATIVE_CPU_FRAMEWORKS = frozenset({
     'pytorch', 'torch', 'transformers', 'diffusers', 'llama.cpp', 'llamacpp',
     'peft', 'trl', 'accelerate',
 })
-DIFFUSION_FRAMEWORKS = frozenset({'diffusers', 'dit', 'comfyui', 'wan', 'hunyuanvideo', 'minimax-h3'})
+DIFFUSION_FRAMEWORKS = frozenset({
+    'diffusers', 'sglang-diffusion', 'vllm-omni', 'xdit', 'mindie-sd',
+    'comfyui', 'dit', 'wan', 'hunyuanvideo', 'minimax-h3',
+})
 # Conservative working-set multiplier over raw weight storage (weights + activations + overhead).
 _RAM_OVERHEAD = 1.6
 _HOST_SAFETY_FRACTION = 0.75

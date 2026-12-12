@@ -191,6 +191,15 @@ class RecipeLookupAndCannbotTests(unittest.TestCase):
         self.assertTrue(h3['matched'])
         self.assertEqual(h3['recipes'][0]['profile'], 'nb-diffusion-v1')
 
+        for fw in ('SGLang Diffusion', 'vLLM-Omni', 'xDiT', 'MindIE-SD'):
+            rec = lookup_recipe(hardware='Ascend 910C', task='diffusion', framework=fw)
+            self.assertTrue(rec['matched'], fw)
+            self.assertEqual(rec['recipes'][0]['id'], 'diffusion-generation-all')
+            cpu_plan = plan_cpu_reference(framework=fw, task='diffusion',
+                                          param_count=1_300_000_000, host_ram_bytes=64 * (1024 ** 3))
+            self.assertTrue(cpu_plan['avoid_cpu_port'], fw)
+            self.assertEqual(cpu_plan['backend'], 'diffusers-eager-cpu', fw)
+
     def test_cannbot_plan_and_ingest_into_kernel_check_spec(self):
         handoff = dict(
             issue='H11',
