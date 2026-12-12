@@ -259,18 +259,20 @@ class CompareMediaTests(unittest.TestCase):
             np.save(root / 'b_close.npy', b_close)
             np.save(root / 'b_far.npy', b_far)
 
+            common = {'model': 'H3', 'inputs': 'noise-v1', 'numerics': 'bf16', 'scope': 'step-0'}
             contract = {
                 'kind': 'tensors', 'schema_version': 2, 'stage': 'diffusion-step',
                 'thresholds': None, 'expected_ranks': {'ascend-910c': [0], 'nvidia-h200': [0]},
-                'common': {'model': 'H3', 'inputs': 'noise-v1', 'numerics': 'bf16', 'scope': 'step-0'},
-                'side_conditions': {'ascend-910c': {}, 'nvidia-h200': {}},
+                'common': common,
                 'tensors': [{'name': 'dit_t0', 'shape': [4, 4, 4], 'present': True}],
             }
+            (root / 'env.json').write_text(json.dumps({'rank': 0, 'versions': {'torch': '2.9.0'}, 'actual': common}))
+            (root / 'status.json').write_text(json.dumps({'rank': 0, 'status': 'completed'}))
             def _manifest(side, npy_name):
                 return {
                     'kind': 'tensors', 'schema_version': 2, 'stage': 'diffusion-step',
-                    'side': side, 'rank': 0,
-                    'conditions': {'model': 'H3', 'inputs': 'noise-v1', 'numerics': 'bf16', 'scope': 'step-0'},
+                    'side': side, 'common': common, 'expected_ranks': [0],
+                    'ranks': [{'rank': 0, 'environment': 'env.json', 'status': 'status.json'}],
                     'tensors': [{
                         'name': 'dit_t0', 'shape': [4, 4, 4], 'present': True,
                         'shards': [{'offset': 0, 'value': {'path': npy_name, 'dtype': 'float32', 'shape': [4, 4, 4]}}],
@@ -286,7 +288,7 @@ class CompareMediaTests(unittest.TestCase):
             b_bad_path.write_text(json.dumps(_manifest('nvidia-h200', 'b_far.npy')))
 
             rep_ok = compare_tensors.compare(c_path, a_path, b_ok_path)
-            self.assertEqual(rep_ok['status'], 'no_thresholds')
+            self.assertEqual(rep_ok['status'], 'no_thresholds', rep_ok)
             self.assertEqual(rep_ok['stage'], 'diffusion-step')
             rep_nf = compare_tensors.compare(c_path, a_path, b_ok_path, mode='nonfinite')
             self.assertEqual(rep_nf['status'], 'no_thresholds')
