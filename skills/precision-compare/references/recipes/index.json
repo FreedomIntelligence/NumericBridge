@@ -121,6 +121,26 @@
         "Generate initial noise x_T once on CPU and share the exact .npy/.npz file across both sides.",
         "Judge with --profile nb-diffusion-v1; isolate DiT denoising from VAE decode by replaying identical z_0 through both VAEs."
       ]
+    },
+    {
+      "id": "diffusion-training-all",
+      "hardware_families": ["nvidia", "ascend", "cpu"],
+      "tasks": ["sft"],
+      "frameworks": ["diffusers", "peft", "accelerate", "diffsynth-studio", "kohya-ss", "mindspeed-mm", "pytorch", "dit", "wan", "hunyuanvideo", "flux", "sdxl"],
+      "profile": "nb-diffusion-train-v1",
+      "status": "standard",
+      "doc": "diffusion-training.md",
+      "recommended_backend": "native-diffusion-trainer-or-diffusers-cpu",
+      "avoid_cpu_port": false,
+      "deterministic_env": {
+        "PYTHONHASHSEED": "0"
+      },
+      "capture_points": ["diffusion-step", "objective", "gradients", "postclip_gradients", "updates"],
+      "pitfalls": [
+        "Freeze identical training batch, timestep t, and Gaussian noise epsilon on CPU and load the exact .npz file on both sides.",
+        "Disable dropout, data shuffling, and random augmentation; record LoRA/EMA dtype and gradient scaling separately.",
+        "Judge with --profile nb-diffusion-train-v1; for MindSpeed-MM single-card vs CPU, use Diffusers/PyTorch eager CPU reference instead of porting."
+      ]
     }
   ]
 }

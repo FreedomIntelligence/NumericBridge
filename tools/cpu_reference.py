@@ -29,7 +29,7 @@ ACCELERATOR_ONLY_FRAMEWORKS = frozenset({
     'vllm', 'vllm-ascend', 'vllm_ascend', 'sglang', 'tensorrt-llm', 'trt-llm',
     'mindie', 'mindie-llm', 'lmdeploy', 'mindspeed', 'mindspeed-llm',
     'flashinfer', 'megatron', 'megatron-lm', 'slime', 'verl', 'openrlhf',
-    'sglang-diffusion', 'vllm-omni', 'xdit', 'mindie-sd',
+    'sglang-diffusion', 'vllm-omni', 'xdit', 'mindie-sd', 'mindspeed-mm',
 })
 NATIVE_CPU_FRAMEWORKS = frozenset({
     'pytorch', 'torch', 'transformers', 'diffusers', 'llama.cpp', 'llamacpp',
@@ -37,6 +37,7 @@ NATIVE_CPU_FRAMEWORKS = frozenset({
 })
 DIFFUSION_FRAMEWORKS = frozenset({
     'diffusers', 'sglang-diffusion', 'vllm-omni', 'xdit', 'mindie-sd',
+    'diffsynth-studio', 'kohya-ss', 'mindspeed-mm',
     'comfyui', 'dit', 'wan', 'hunyuanvideo', 'minimax-h3',
 })
 # Conservative working-set multiplier over raw weight storage (weights + activations + overhead).
@@ -90,7 +91,7 @@ def _estimate_params(param_count, checkpoint_bytes):
 
 def _choose_backend(framework, profile):
     key = _norm(framework)
-    is_diffusion = profile == 'nb-diffusion-v1' or key in DIFFUSION_FRAMEWORKS
+    is_diffusion = profile in ('nb-diffusion-v1', 'nb-diffusion-train-v1') or key in DIFFUSION_FRAMEWORKS
     if key in ACCELERATOR_ONLY_FRAMEWORKS:
         backend = 'diffusers-eager-cpu' if is_diffusion else 'pytorch-transformers-eager-cpu'
         return dict(
@@ -124,12 +125,14 @@ def plan_cpu_reference(*, framework=None, task='inference', param_count=None,
                        requested_dtype='auto', profile='nb-default-v1', threads=None):
     if task == 'diffusion':
         task, profile = 'inference', 'nb-diffusion-v1'
+    elif task == 'diffusion-train':
+        task, profile = 'sft', 'nb-diffusion-train-v1'
     if task not in ('inference', 'sft', 'rl'):
-        raise ValueError('task must be inference|sft|rl|diffusion')
+        raise ValueError('task must be inference|sft|rl|diffusion|diffusion-train')
     if requested_dtype not in ('auto', 'fp64', 'fp32'):
         raise ValueError('requested_dtype must be auto|fp64|fp32')
-    if profile not in ('nb-default-v1', 'nb-diffusion-v1'):
-        raise ValueError('profile must be nb-default-v1|nb-diffusion-v1')
+    if profile not in ('nb-default-v1', 'nb-diffusion-v1', 'nb-diffusion-train-v1'):
+        raise ValueError('profile must be nb-default-v1|nb-diffusion-v1|nb-diffusion-train-v1')
     params = _estimate_params(param_count, checkpoint_bytes)
     ram = host_ram_bytes if host_ram_bytes is not None else detect_host_ram_bytes()
     if ram is not None and (type(ram) is not int or ram <= 0):
@@ -238,8 +241,8 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('plan',))
     parser.add_argument('--framework', help='accelerator-side framework (e.g. vLLM, Transformers, Diffusers)')
-    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion'))
-    parser.add_argument('--profile', default='nb-default-v1', choices=('nb-default-v1', 'nb-diffusion-v1'))
+    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion', 'diffusion-train'))
+    parser.add_argument('--profile', default='nb-default-v1', choices=('nb-default-v1', 'nb-diffusion-v1', 'nb-diffusion-train-v1'))
     parser.add_argument('--param-count', type=int, help='approximate model parameter count')
     parser.add_argument('--checkpoint-bytes', type=int, help='total checkpoint weight size in bytes (BF16/FP16)')
     parser.add_argument('--host-ram-bytes', type=int, help='override detected host RAM in bytes')

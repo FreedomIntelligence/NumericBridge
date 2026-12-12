@@ -40,18 +40,27 @@ def _write_new_json(path, doc):
 
 def _default_contracts(profile, task, sides):
     a, b = sides
+    exact_required = ['checkpoint-sha256', 'nan-inf-free']
+    if profile == 'nb-diffusion-v1':
+        exact_required += ['noise-sha256', 'timestep-schedule']
+    elif profile == 'nb-diffusion-train-v1':
+        exact_required += ['noise-sha256', 'timestep-schedule', 'batch-sample-ids']
+    else:
+        exact_required += ['token-ids', 'attention-mask']
     contracts = {
         'exact-checks.json': dict(
             schema_version=1,
             sides=dict(side_a=a, side_b=b),
-            required_checks=['checkpoint-sha256', 'nan-inf-free'] + (
-                ['noise-sha256', 'timestep-schedule'] if profile == 'nb-diffusion-v1' else ['token-ids', 'attention-mask']
-            ),
+            required_checks=exact_required,
         ),
     }
     if profile == 'nb-diffusion-v1':
         contracts['diffusion-step.json'] = dict(schema_version=1, stage='diffusion-step', sides=dict(side_a=a, side_b=b))
         contracts['diffusion-latent.json'] = dict(schema_version=1, stage='diffusion-latent', sides=dict(side_a=a, side_b=b))
+    elif profile == 'nb-diffusion-train-v1':
+        contracts['diffusion-step.json'] = dict(schema_version=1, stage='diffusion-step', sides=dict(side_a=a, side_b=b))
+        contracts['gradients.json'] = dict(schema_version=1, stage='gradients', sides=dict(side_a=a, side_b=b))
+        contracts['updates.json'] = dict(schema_version=1, stage='updates', sides=dict(side_a=a, side_b=b))
     else:
         contracts['scores.json'] = dict(schema_version=1, sides=dict(side_a=a, side_b=b))
         if task == 'inference':
@@ -62,7 +71,7 @@ def _default_contracts(profile, task, sides):
 
 
 def _adapter_hint(framework, profile, is_cpu_ref=False):
-    if profile == 'nb-diffusion-v1':
+    if profile in ('nb-diffusion-v1', 'nb-diffusion-train-v1'):
         return str(_ADAPTER_DIR / 'diffusion_capture.py')
     fw = str(framework or '').strip().lower()
     if not is_cpu_ref and fw in ('vllm', 'vllm-ascend', 'vllm_ascend'):
@@ -78,8 +87,15 @@ def bootstrap_case(case_dir, *, model, framework, task='inference', sides,
                    model_source=None, limits=None, custom_requirements=None,
                    param_count=None, checkpoint_bytes=None, host_ram_bytes=None):
     """Initialize a complete case workspace in one command."""
+    recipe_task = task
     if task == 'diffusion':
         task, profile = 'inference', 'nb-diffusion-v1'
+    elif task == 'diffusion-train':
+        task, profile = 'sft', 'nb-diffusion-train-v1'
+    elif profile == 'nb-diffusion-v1' and task == 'inference':
+        recipe_task = 'diffusion'
+    elif profile == 'nb-diffusion-train-v1' and task == 'sft':
+        recipe_task = 'diffusion-train'
     root = Path(case_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     for sub in ('inputs', 'contracts', 'environments', 'result'):
@@ -93,8 +109,8 @@ def bootstrap_case(case_dir, *, model, framework, task='inference', sides,
     hw_a = hardware_a or a
     hw_b = hardware_b or ('CPU' if mode in ('cpu-fp64', 'cpu-ref') else b)
     recipes = dict(
-        side_a=lookup_recipe(hardware=hw_a, task=task, framework=framework),
-        side_b=lookup_recipe(hardware=hw_b, task=task, framework=framework),
+        side_a=lookup_recipe(hardware=hw_a, task=recipe_task, framework=framework),
+        side_b=lookup_recipe(hardware=hw_b, task=recipe_task, framework=framework),
     )
     _write_new_json(root / 'recipe-lookup.json', recipes)
 
@@ -173,11 +189,11 @@ def main(argv=None):
     parser.add_argument('--case-dir', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--framework', required=True)
-    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion'))
+    parser.add_argument('--task', default='inference', choices=('inference', 'sft', 'rl', 'diffusion', 'diffusion-train'))
     parser.add_argument('--sides', required=True, help='A,B for paired or A for cpu-ref/cpu-fp64')
     parser.add_argument('--dtype', default='bf16', choices=('bf16', 'fp16', 'fp32'))
     parser.add_argument('--mode', default='paired', choices=('paired', 'cpu-fp64', 'cpu-ref'))
-    parser.add_argument('--profile', default='nb-default-v1', choices=('nb-default-v1', 'nb-diffusion-v1'))
+    parser.add_argument('--profile', default='nb-default-v1', choices=('nb-default-v1', 'nb-diffusion-v1', 'nb-diffusion-train-v1'))
     parser.add_argument('--cpu-dtype', default='fp64', choices=('fp64', 'fp32'))
     parser.add_argument('--hardware-a')
     parser.add_argument('--hardware-b')

@@ -3,7 +3,7 @@
 Call: evaluate(reports, profile=None, dtype='bf16', optimizer='adaptive', noise=()); CLI: python scripts/acceptance.py --report R.json [--report ...] --output NEW.json
 Input: Comparator reports (target scores, distributions, gradients/updates), optional scalar/exact checks and same-side noise reports.
 Output: verdict pass|gap|fail|noise_limited|incomplete, route, per-check values, limits and noise exceedance.
-Requires: Standard library; default profiles nb-default-v1 and nb-diffusion-v1; a user profile replaces selected limits and is labeled source=user.
+Requires: Standard library; default profiles nb-default-v1, nb-diffusion-v1, and nb-diffusion-train-v1; a user profile replaces selected limits and is labeled source=user.
 
 Details:
 Verdicts: pass = every applicable check within the optimize target; gap = within
@@ -125,9 +125,30 @@ DIFFUSION_FP32_LIMITS = {
     'frame_psnr_mean': (45.0, 55.0), 'temporal_diff_cosine': (0.995, 0.999),
 }
 ALL_KINDS = {**KINDS, **DIFFUSION_KINDS}
+_TRAIN_CHECKS = (
+    'objective_rel', 'gradient_cosine', 'gradient_norm_ratio',
+    'tensor_gradient_cosine', 'tensor_gradient_norm_ratio',
+    'update_cosine_sgd', 'update_cosine_adaptive', 'optimizer_recompute_rel',
+)
+_DIFFUSION_STEP_CHECKS = (
+    'diffusion_step_cosine', 'diffusion_step_rel_l2', 'diffusion_step_norm_ratio',
+)
+DIFFUSION_TRAIN_KINDS = {
+    **{k: DIFFUSION_KINDS[k] for k in _DIFFUSION_STEP_CHECKS},
+    **{k: KINDS[k] for k in _TRAIN_CHECKS},
+}
+DIFFUSION_TRAIN_BF16_LIMITS = {
+    **{k: DIFFUSION_BF16_LIMITS[k] for k in _DIFFUSION_STEP_CHECKS},
+    **{k: BF16_LIMITS[k] for k in _TRAIN_CHECKS},
+}
+DIFFUSION_TRAIN_FP32_LIMITS = {
+    **{k: DIFFUSION_FP32_LIMITS[k] for k in _DIFFUSION_STEP_CHECKS},
+    **{k: FP32_LIMITS[k] for k in _TRAIN_CHECKS},
+}
 BUILTIN_PROFILES = {
     'nb-default-v1': dict(DEFAULT_PROFILE),
     'nb-diffusion-v1': dict(id='nb-diffusion-v1', tensor_norm_floor=0.01),
+    'nb-diffusion-train-v1': dict(id='nb-diffusion-train-v1', tensor_norm_floor=0.01),
 }
 EXECUTION_MODES = ('stock', 'patched', 'operator_policy')
 ROUTES = dict(pass_='deliver', gap='optimize_optional', fail='diagnose',
@@ -162,7 +183,8 @@ def _resolve_profile(profile):
         return dict(BUILTIN_PROFILES[profile]), 'default', profile
     if not isinstance(profile, dict):
         raise ValueError('profile must be a built-in name or JSON object')
-    base_id = profile.get('base', 'nb-diffusion-v1' if profile.get('id') == 'nb-diffusion-v1' else 'nb-default-v1')
+    default_base = profile.get('id') if profile.get('id') in BUILTIN_PROFILES else 'nb-default-v1'
+    base_id = profile.get('base', default_base)
     if base_id not in BUILTIN_PROFILES:
         raise ValueError('unknown base profile: ' + str(base_id))
     settings = {**BUILTIN_PROFILES[base_id], **profile}
@@ -172,6 +194,10 @@ def _resolve_profile(profile):
 def _limits(profile, dtype, base_id='nb-default-v1'):
     if base_id == 'nb-diffusion-v1':
         bf16_base, fp32_base, allowed_kinds = DIFFUSION_BF16_LIMITS, DIFFUSION_FP32_LIMITS, DIFFUSION_KINDS
+    elif base_id == 'nb-diffusion-train-v1':
+        bf16_base, fp32_base, allowed_kinds = (
+            DIFFUSION_TRAIN_BF16_LIMITS, DIFFUSION_TRAIN_FP32_LIMITS, DIFFUSION_TRAIN_KINDS
+        )
     else:
         bf16_base, fp32_base, allowed_kinds = BF16_LIMITS, FP32_LIMITS, KINDS
     table = {k: tuple(copy.deepcopy(v)) for k, v in bf16_base.items()}

@@ -147,6 +147,59 @@ class DiffusionAcceptanceTests(unittest.TestCase):
             self.assertEqual(res['profile'], 'nb-diffusion-v1')
             self.assertTrue((Path(tmp) / 'diff' / 'contracts' / 'diffusion-step.json').is_file())
 
+    def test_diffusion_train_profile_acceptance_and_task_sugar(self):
+        from tools.bootstrap_case import bootstrap_case
+
+        # nb-diffusion-train-v1 evaluates both diffusion-step and training objective/gradients/updates
+        exact = dict(kind='exact-checks', checks={'noise-sha256': True, 'batch-sample-ids': True}, missing=[])
+        pass_reports = [
+            ('step', _array_report(0.9995, 100.0, 100.1, 1.0, 'diffusion-step')),
+            ('obj', dict(kind='scalar-metrics', metrics={}, objective_pairs=dict(loss=[1.0, 1.0005]))),
+            ('grad', _array_report(0.9995, 50.0, 50.2, 0.5, 'gradients')),
+            ('upd', _array_report(0.995, 10.0, 10.05, 0.2, 'updates')),
+            ('exact', exact),
+        ]
+        res_pass = acceptance.evaluate(pass_reports, profile='nb-diffusion-train-v1', dtype='bf16', require_numeric=True)
+        self.assertEqual(res_pass['profile'], 'nb-diffusion-train-v1')
+        self.assertEqual(res_pass['verdict'], 'pass')
+
+        fail_reports = [
+            ('step', _array_report(0.9995, 100.0, 100.1, 1.0, 'diffusion-step')),
+            ('grad', _array_report(0.85, 50.0, 50.0, 20.0, 'gradients')),
+            ('exact', exact),
+        ]
+        res_fail = acceptance.evaluate(fail_reports, profile='nb-diffusion-train-v1', dtype='bf16', require_numeric=True)
+        self.assertEqual(res_fail['verdict'], 'fail')
+        self.assertIn('gradient_cosine', res_fail['failing'])
+
+        # --task diffusion-train maps cleanly across workflow, cpu_reference, recipe_lookup, and bootstrap_case
+        plan = init_plan('diffusion-train', ['ascend-910c', 'nvidia-h200'], dtype='bf16')
+        self.assertEqual(plan['workload']['task'], 'sft')
+        self.assertEqual(plan['workload']['profile'], 'nb-diffusion-train-v1')
+        by_id = {s['id']: s for s in plan['stages']}
+        self.assertIn('compare-diffusion-step', by_id)
+        self.assertIn('compare-gradients', by_id)
+
+        cpu_mm = plan_cpu_reference(framework='MindSpeed-MM', task='diffusion-train',
+                                    param_count=1_300_000_000, host_ram_bytes=64 * (1024 ** 3))
+        self.assertEqual(cpu_mm['profile'], 'nb-diffusion-train-v1')
+        self.assertTrue(cpu_mm['avoid_cpu_port'])
+        self.assertEqual(cpu_mm['backend'], 'diffusers-eager-cpu')
+
+        rec = lookup_recipe(hardware='Ascend 910C', task='diffusion-train', framework='DiffSynth-Studio')
+        self.assertTrue(rec['matched'])
+        self.assertEqual([r['id'] for r in rec['recipes']], ['diffusion-training-all'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = bootstrap_case(Path(tmp) / 'dtrain', model='Wan-AI/Wan2.1-T2V-1.3B-Diffusers',
+                                 framework='DiffSynth-Studio', task='diffusion-train',
+                                 sides=['ascend-910c', 'nvidia-b200'], dtype='bf16')
+            self.assertEqual(res['profile'], 'nb-diffusion-train-v1')
+            self.assertEqual(res['recipes']['side_a'], ['diffusion-training-all'])
+            self.assertTrue((Path(tmp) / 'dtrain' / 'contracts' / 'diffusion-step.json').is_file())
+            self.assertTrue((Path(tmp) / 'dtrain' / 'contracts' / 'gradients.json').is_file())
+            self.assertTrue((Path(tmp) / 'dtrain' / 'contracts' / 'updates.json').is_file())
+
 
 class CpuReferencePlannerTests(unittest.TestCase):
     def test_vllm_avoids_cpu_port_and_auto_selects_fp32_when_fp64_exceeds_ram(self):

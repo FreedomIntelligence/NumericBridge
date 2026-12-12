@@ -715,10 +715,15 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     """
     if task == 'diffusion':
         task, profile = 'inference', 'nb-diffusion-v1'
-    _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl|diffusion')
+    elif task == 'diffusion-train':
+        task, profile = 'sft', 'nb-diffusion-train-v1'
+    _require(task in ('inference', 'sft', 'rl'), 'task must be inference|sft|rl|diffusion|diffusion-train')
     _require(mode in ('paired', 'cpu-fp64', 'cpu-ref'), 'mode must be paired|cpu-fp64|cpu-ref')
-    _require(profile in ('nb-default-v1', 'nb-diffusion-v1'), 'profile must be nb-default-v1|nb-diffusion-v1')
+    _require(profile in ('nb-default-v1', 'nb-diffusion-v1', 'nb-diffusion-train-v1'),
+             'profile must be nb-default-v1|nb-diffusion-v1|nb-diffusion-train-v1')
     _require(profile != 'nb-diffusion-v1' or task == 'inference', 'nb-diffusion-v1 requires task=inference or task=diffusion')
+    _require(profile != 'nb-diffusion-train-v1' or task == 'sft',
+             'nb-diffusion-train-v1 requires task=sft or task=diffusion-train')
     _require(cpu_dtype in ('fp64', 'fp32'), 'cpu_dtype must be fp64|fp32')
     _require(dtype is None or dtype in ('bf16', 'fp16', 'fp32'), 'formal acceptance dtype must be bf16|fp16|fp32')
     sides = list(sides)
@@ -746,6 +751,9 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
         if profile == 'nb-diffusion-v1':
             cap_outputs = dict(packet='capture', step_tensors='capture/step-tensors.json',
                                latent_tensors='capture/latent-tensors.json', tensors='capture/tensors.json')
+        elif profile == 'nb-diffusion-train-v1':
+            cap_outputs = dict(packet='capture', step_tensors='capture/step-tensors.json',
+                               tensors='capture/tensors.json')
         else:
             cap_outputs = dict(packet='capture', scores='capture/scores.json', tensors='capture/tensors.json')
         capture = dict(id=f'capture-{side}', skill='precision-compare', side=side, depends_on=[],
@@ -773,7 +781,11 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
     left, right = captures[a]['id'], captures[b]['id']
     exact_contract = 'contracts/exact-checks.json'
     exact_args = ['TODO-exact-check-command', '--contract', '{root}/' + exact_contract]
-    exact_outputs = ('step_tensors', 'latent_tensors') if profile == 'nb-diffusion-v1' else ('scores', 'tensors')
+    exact_outputs = (
+        ('step_tensors', 'latent_tensors') if profile == 'nb-diffusion-v1'
+        else ('step_tensors', 'tensors') if profile == 'nb-diffusion-train-v1'
+        else ('scores', 'tensors')
+    )
     for flag, stage_id in (('side-a', left), ('side-b', right)):
         for output in exact_outputs:
             exact_args += [f'--{flag}-{output}', f'{{artifact:{stage_id}:{output}}}']
@@ -794,6 +806,11 @@ def init_plan(task, sides, plan_id=None, *, preflight_sides=(), dtype=None, mode
         kinds = [
             ('diffusion-step', 'compare_tensors.py', 'contracts/diffusion-step.json', 'step_tensors'),
             ('diffusion-latent', 'compare_tensors.py', 'contracts/diffusion-latent.json', 'latent_tensors'),
+        ]
+    elif profile == 'nb-diffusion-train-v1':
+        kinds = [
+            ('diffusion-step', 'compare_tensors.py', 'contracts/diffusion-step.json', 'step_tensors'),
+            ('gradients', 'compare_tensors.py', 'contracts/gradients.json', 'tensors'),
         ]
     else:
         kinds = [('scores', 'compare_target_scores.py', 'contracts/scores.json', 'scores')]
@@ -868,7 +885,7 @@ def main(argv=None):
     parser.add_argument('--dtype', choices=('bf16', 'fp16', 'fp32'), help='observed comparison dtype (init only)')
     parser.add_argument('--mode', choices=('paired', 'cpu-fp64', 'cpu-ref'),
                         help='paired two-side comparison (default) or single-side vs CPU reference (init only)')
-    parser.add_argument('--profile', choices=('nb-default-v1', 'nb-diffusion-v1'),
+    parser.add_argument('--profile', choices=('nb-default-v1', 'nb-diffusion-v1', 'nb-diffusion-train-v1'),
                         help='built-in acceptance profile (init only; default nb-default-v1)')
     parser.add_argument('--cpu-dtype', choices=('fp64', 'fp32'),
                         help='CPU reference precision for --mode cpu-ref (init only; default fp64)')
