@@ -44,7 +44,8 @@ jobs:
             printf '%s\n' "$actual"
             exit 1
           fi
-          test -z "$(git ls-files -- reports/ docs/images/ '*.html' '*.css' '*.js')" || {
+          unexpected_images=$(git ls-files -- docs/images/ | grep -vx 'docs/images/numericbridge-workflow.webp' || true)
+          test -z "$(git ls-files -- reports/ '*.html' '*.css' '*.js')$unexpected_images" || {
             echo 'Report archives and website assets belong outside the workflow checkout.'
             exit 1
           }

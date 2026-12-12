@@ -17,7 +17,7 @@ CLI: python tools/cpu_reference.py plan --framework vLLM --task inference
      [--host-ram-bytes B] [--dtype auto|fp64|fp32] [--output NEW.json]
 """
 
-__all__ = ['plan_cpu_reference', 'detect_host_ram_bytes', 'ACCELERATOR_ONLY_FRAMEWORKS', 'NATIVE_CPU_FRAMEWORKS']
+__all__ = ['plan_cpu_reference', 'detect_host_ram_bytes']
 import argparse
 import json
 import os

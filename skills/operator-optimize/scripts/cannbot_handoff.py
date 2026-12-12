@@ -21,7 +21,7 @@ CLI:
     --candidates cannbot/candidates.json --base-spec kernel-spec.json --output merged-kernel-spec.json
 """
 
-__all__ = ['plan_cannbot_task', 'ingest_cannbot_candidates', 'BACKENDS']
+__all__ = ['plan_cannbot_task', 'ingest_cannbot_candidates']
 import argparse
 import copy
 import json

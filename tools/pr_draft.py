@@ -39,10 +39,7 @@ check: required fields present, no TODO/TBD placeholders, and body sections non-
 CLI exit: 0=written or check ok, 1=check found problems, 2=input error.
 """
 
-__all__ = [
-    'inspect_repo', 'scaffold', 'check', 'classify_filing_policy',
-    'ISSUE_APPROVAL_REQUIRED_REPOSITORIES', 'ISSUE_FIRST_REPOSITORIES',
-]
+__all__ = ['inspect_repo', 'scaffold', 'check', 'classify_filing_policy']
 import argparse
 import json
 from pathlib import Path
