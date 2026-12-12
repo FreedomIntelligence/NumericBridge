@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Compare logical observations, gradients or stored updates using artifact schemas 1/2.
 Call: compare(C, A, B, mode="metrics"); CLI: python scripts/compare_tensors.py --contract C --side-a A --side-b B --output NEW.json [--mode nonfinite]
-Input: Tensor contract and paired manifests: observations, gradients, postclip-gradients or updates.
+Input: Tensor contract and paired manifests: observations, gradients, postclip-gradients, updates, diffusion-step, diffusion-latent or diffusion-pixel.
 Output: Global/per-tensor metrics; nonfinite mode returns category counts, sampled locations and finite-subset metrics.
 Requires: NumPy; metrics mode checks common-state initial values; nonfinite metrics cover only paired finite coordinates.
 
 Details:
-Contract extras: stage=observations|gradients|postclip-gradients|updates,
+Contract extras: stage=observations|gradients|postclip-gradients|updates|diffusion-step|diffusion-latent|diffusion-pixel,
 tensors=[{name,shape,present}] listing logical tensors once.
 Observations require present=true and coordinates:{...} on each contract/manifest
-tensor. Coordinates identify sample/token selection, boundary, invocation and
-execution stage as appropriate; adapters map native records to this identity.
-Observation contracts need model/inputs/numerics/scope; state is optional.
+tensor. Diffusion stages (diffusion-step, diffusion-latent, diffusion-pixel) require
+present=true and treat coordinates as optional. Coordinates identify sample/token
+selection, boundary, invocation and execution stage as appropriate; adapters map
+native records to this identity.
+Observation and diffusion contracts need model/inputs/numerics/scope; state is optional.
 Manifest extras: stage, tensors=[{name,shape,present,shards:[...]}].
 Shards specify offset (flat logical element index) and value:array_descriptor,
 or for updates, before/after:array_descriptors. Offsets cover [0,numel) exactly;
@@ -50,7 +52,7 @@ Inputs are peer executions identified by manifest side IDs. Reports use schema 2
 Exit: 0=diagnostics, 1=unavailable comparison, 2=CLI/output error.
 
 Nonfinite mode:
-Supports observations, gradients, postclip-gradients and updates, schema 1/2,
+Supports observations, gradients, postclip-gradients, updates and diffusion stages, schema 1/2,
 NumPy/safetensors (including BF16), independent logical shard partitions and
 absent gradients via the existing Tensor/Array validation. Reads are streaming,
 O(chunk_size) working memory, with two passes for present tensors. Categories
@@ -213,8 +215,12 @@ class Tensor:
         return np.concatenate(parts), np.concatenate(initial) if sum(x.size for x in initial) == count else None
 
 
+DIFFUSION_STAGES = ('diffusion-step', 'diffusion-latent', 'diffusion-pixel')
+VALID_STAGES = ('observations', 'gradients', 'postclip-gradients', 'updates', *DIFFUSION_STAGES)
+
+
 def inventory(spec):
-    require(spec.get('stage') in ('observations', 'gradients', 'postclip-gradients', 'updates'), 'invalid tensor stage')
+    require(spec.get('stage') in VALID_STAGES, 'invalid tensor stage')
     entries = spec.get('tensors')
     require(isinstance(entries, list) and bool(entries), 'empty expected tensor inventory', 'not_covered')
     result = unique(entries, lambda x: x['name'], 'expected tensor')
@@ -222,8 +228,8 @@ def inventory(spec):
         require(isinstance(name, str) and bool(name), 'invalid tensor name')
         require(shape_size(item['shape']) > 0, 'empty expected tensor')
         require(type(item.get('present')) is bool, 'expected presence must be boolean')
-        require(spec['stage'] not in ('updates', 'observations') or item['present'],
-                'updates and observations require present tensors')
+        require(spec['stage'] not in ('updates', 'observations', *DIFFUSION_STAGES) or item['present'],
+                'updates, observations and diffusion stages require present tensors')
         if spec['stage'] == 'observations':
             require(isinstance(item.get('coordinates'), dict) and bool(item['coordinates']),
                     'observation coordinates required')

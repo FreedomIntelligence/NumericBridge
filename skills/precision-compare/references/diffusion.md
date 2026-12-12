@@ -52,10 +52,9 @@ python scripts/workflow.py init --task inference --profile nb-diffusion-v1 \
 ```
 
 Compare `diffusion-step`, `diffusion-latent`, and (when captured) `diffusion-pixel`
-arrays with `scripts/array_compare.py --metrics` (or `compare_tensors.py` using
-`stage: "observations"`, since `compare_tensors.py` only accepts
-`observations|gradients|postclip-gradients|updates`), and bind them via
-`--array-report STAGE PATH` alongside a `scalar-metrics` report produced by
+arrays either with `scripts/compare_tensors.py` (passed via `--report`) or with
+`scripts/array_compare.py --metrics` (bound via `--array-report STAGE PATH`),
+alongside a `scalar-metrics` report produced by
 [compare_media.py](../scripts/compare_media.py) for `frame_ssim_mean`,
 `frame_ssim_min`, `frame_psnr_mean`, and `temporal_diff_cosine`:
 

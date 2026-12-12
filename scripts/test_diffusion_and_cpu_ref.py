@@ -244,6 +244,70 @@ class CompareMediaTests(unittest.TestCase):
         self.assertIn('frame_ssim_mean', bad_verdict['failing'])
         self.assertIn('frame_psnr_mean', bad_verdict['failing'])
 
+    def test_compare_tensors_diffusion_stages_feed_acceptance_and_triage(self):
+        import numpy as np
+        import compare_tensors
+        sys.path.insert(0, str(ROOT / 'skills' / 'precision-repair' / 'scripts'))
+        import triage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a_arr = np.linspace(0.1, 1.0, 64, dtype=np.float32).reshape(4, 4, 4)
+            b_close = (a_arr + 0.001).astype(np.float32)
+            b_far = (-a_arr).astype(np.float32)
+            np.save(root / 'a.npy', a_arr)
+            np.save(root / 'b_close.npy', b_close)
+            np.save(root / 'b_far.npy', b_far)
+
+            contract = {
+                'kind': 'tensors', 'schema_version': 2, 'stage': 'diffusion-step',
+                'thresholds': None, 'expected_ranks': {'ascend-910c': [0], 'nvidia-h200': [0]},
+                'common': {'model': 'H3', 'inputs': 'noise-v1', 'numerics': 'bf16', 'scope': 'step-0'},
+                'side_conditions': {'ascend-910c': {}, 'nvidia-h200': {}},
+                'tensors': [{'name': 'dit_t0', 'shape': [4, 4, 4], 'present': True}],
+            }
+            def _manifest(side, npy_name):
+                return {
+                    'kind': 'tensors', 'schema_version': 2, 'stage': 'diffusion-step',
+                    'side': side, 'rank': 0,
+                    'conditions': {'model': 'H3', 'inputs': 'noise-v1', 'numerics': 'bf16', 'scope': 'step-0'},
+                    'tensors': [{
+                        'name': 'dit_t0', 'shape': [4, 4, 4], 'present': True,
+                        'shards': [{'offset': 0, 'value': {'path': npy_name, 'dtype': 'float32', 'shape': [4, 4, 4]}}],
+                    }],
+                }
+            c_path = root / 'contract.json'
+            a_path = root / 'side_a.json'
+            b_ok_path = root / 'side_b_ok.json'
+            b_bad_path = root / 'side_b_bad.json'
+            c_path.write_text(json.dumps(contract))
+            a_path.write_text(json.dumps(_manifest('ascend-910c', 'a.npy')))
+            b_ok_path.write_text(json.dumps(_manifest('nvidia-h200', 'b_close.npy')))
+            b_bad_path.write_text(json.dumps(_manifest('nvidia-h200', 'b_far.npy')))
+
+            rep_ok = compare_tensors.compare(c_path, a_path, b_ok_path)
+            self.assertEqual(rep_ok['status'], 'no_thresholds')
+            self.assertEqual(rep_ok['stage'], 'diffusion-step')
+            rep_nf = compare_tensors.compare(c_path, a_path, b_ok_path, mode='nonfinite')
+            self.assertEqual(rep_nf['status'], 'no_thresholds')
+
+            exact = dict(kind='exact-checks', checks={'noise-sha256': True, 'nan-inf-free': True}, missing=[])
+            acc_ok = acceptance.evaluate([('step', rep_ok), ('exact', exact)],
+                                         profile='nb-diffusion-v1', dtype='bf16',
+                                         require_numeric=True, expected_sides=('ascend-910c', 'nvidia-h200'))
+            self.assertEqual(acc_ok['verdict'], 'pass')
+
+            rep_bad = compare_tensors.compare(c_path, a_path, b_bad_path)
+            acc_bad = acceptance.evaluate([('step', rep_bad), ('exact', exact)],
+                                          profile='nb-diffusion-v1', dtype='bf16',
+                                          require_numeric=True, expected_sides=('ascend-910c', 'nvidia-h200'))
+            self.assertEqual(acc_bad['verdict'], 'fail')
+            self.assertIn('diffusion_step_cosine', acc_bad['failing'])
+            tri = triage.triage(acc_bad, [('step', rep_bad)])
+            self.assertEqual(tri['verdict'], 'fail')
+            self.assertTrue(any('diffusion_step_cosine' in (c.get('evidence', {}).get('checks') or [])
+                                for c in tri['candidates']))
+
 
 if __name__ == '__main__':
     unittest.main()

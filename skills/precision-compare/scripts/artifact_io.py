@@ -90,7 +90,11 @@ def contract(path, kind):
     require('thresholds' in data and data['thresholds'] is None, 'only null thresholds supported')
     common = data.get('common')
     require(isinstance(common, dict), 'common must be an object')
-    keys = ['model', 'inputs', 'numerics', 'scope'] + (['state'] if kind == 'tensors' and data.get('stage') != 'observations' else [])
+    keys = ['model', 'inputs', 'numerics', 'scope'] + (
+        ['state'] if kind == 'tensors' and data.get('stage') not in (
+            'observations', 'diffusion-step', 'diffusion-latent', 'diffusion-pixel'
+        ) else []
+    )
     ranks = data.get('expected_ranks')
     require(isinstance(ranks, dict) and ranks and all(isinstance(side, str) and side.strip() for side in ranks), 'contract must declare expected ranks keyed by nonempty side IDs', 'not_covered')
     for values in ranks.values():

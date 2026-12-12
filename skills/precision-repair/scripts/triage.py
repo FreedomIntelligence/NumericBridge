@@ -206,7 +206,10 @@ def triage(acceptance, reports=(), community=None):
             rho = _spearman([p['position'] for p in rows], js)
             if rho is not None and rho > 0.5 and len(js) >= 10:
                 trend = dict(report=label, spearman_position_js=rho)
-        elif 'per_tensor' in report and report.get('stage') in ('gradients', 'postclip-gradients', 'updates', 'observations'):
+        elif 'per_tensor' in report and report.get('stage') in (
+            'gradients', 'postclip-gradients', 'updates', 'observations',
+            'diffusion-step', 'diffusion-latent', 'diffusion-pixel',
+        ):
             errors = {n: _value(t.get('error_norm')) for n, t in report['per_tensor'].items()}
             errors = {n: e for n, e in errors.items() if e is not None}
             total = math.fsum(e * e for e in errors.values())
@@ -221,7 +224,10 @@ def triage(acceptance, reports=(), community=None):
         _add(out, 'error grows with position (accumulation, cache dtype, RoPE, chunking)', trend,
              'compare short and long contexts; vary cache dtype, RoPE precision or chunk size one at a time', 'replay')
     numeric = failed('target_logprob_mae', 'target_logprob_p99', 'target_nll_rel', 'js_mean', 'js_p99', 'top1_agreement',
-                     'gradient_cosine', 'tensor_gradient_cosine', 'update_cosine_adaptive', 'update_cosine_sgd')
+                     'gradient_cosine', 'tensor_gradient_cosine', 'update_cosine_adaptive', 'update_cosine_sgd',
+                     'diffusion_step_cosine', 'diffusion_step_rel_l2', 'diffusion_latent_cosine', 'diffusion_latent_rel_l2',
+                     'diffusion_pixel_cosine', 'diffusion_pixel_rel_l2', 'frame_ssim_mean', 'frame_ssim_min',
+                     'frame_psnr_mean', 'temporal_diff_cosine')
     if numeric or verdict == 'fail':
         _add(out, 'broad numerical difference', dict(checks=numeric),
              'capture block-boundary statistics, rank boundaries with localize.py, then cross-replay the top candidate', 'native',

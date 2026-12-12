@@ -127,5 +127,5 @@ Compute paired metrics in FP64:
 
 - **Hidden states**: Also report per-valid-token cosine mean, P1, and min (global cosine can mask bad tokens).
 - **Parameter updates**: Compute $\theta_{\text{after}}-\theta_{\text{before}}$ promoted to at least FP32.
-- **Diffusion / video tensors** ([diffusion.md](diffusion.md)): `compare_tensors.py` accepts only `observations|gradients|postclip-gradients|updates`, so compare `diffusion-step`, `diffusion-latent`, and `diffusion-pixel` arrays via `array_compare.py --metrics` (which computes `rel L2` = $\lVert a-b\rVert_2 / \max(\lVert a\rVert_2, \lVert b\rVert_2)$) and pass them to `acceptance.py --profile nb-diffusion-v1 --array-report STAGE PATH` alongside `compare_media.py` scalar reports.
+- **Diffusion / video tensors** ([diffusion.md](diffusion.md)): Compare `diffusion-step`, `diffusion-latent`, and `diffusion-pixel` arrays via `compare_tensors.py` (passed to `acceptance.py --profile nb-diffusion-v1 --report`) or `array_compare.py --metrics` (passed via `--array-report STAGE PATH`; `rel L2` = $\lVert a-b\rVert_2 / \max(\lVert a\rVert_2, \lVert b\rVert_2)$), alongside `compare_media.py` scalar reports.
 - **NaN / Inf**: Run `compare_tensors.py --mode nonfinite` and report anomaly counts + paired-finite coverage alongside finite-subset metrics.
