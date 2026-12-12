@@ -39,7 +39,10 @@ check: required fields present, no TODO/TBD placeholders, and body sections non-
 CLI exit: 0=written or check ok, 1=check found problems, 2=input error.
 """
 
-__all__ = ['inspect_repo', 'scaffold', 'check', 'classify_filing_policy', 'ISSUE_FIRST_REPOSITORIES']
+__all__ = [
+    'inspect_repo', 'scaffold', 'check', 'classify_filing_policy',
+    'ISSUE_APPROVAL_REQUIRED_REPOSITORIES', 'ISSUE_FIRST_REPOSITORIES',
+]
 import argparse
 import json
 from pathlib import Path
@@ -72,15 +75,11 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge-admin',
     'freedomintelligence/numericbridge-site',
 })
-ISSUE_FIRST_REPOSITORIES = frozenset({
-    'huggingface/transformers',
+ISSUE_APPROVAL_REQUIRED_REPOSITORIES = frozenset({
     'huggingface/peft',
-    'vllm-project/vllm',
-    'vllm-project/vllm-ascend',
-    'modelscope/ms-swift',
-    'pytorch/pytorch',
-    'sgl-project/sglang',
 })
+# Backward-compatible alias for callers checking approval-gated repos.
+ISSUE_FIRST_REPOSITORIES = ISSUE_APPROVAL_REQUIRED_REPOSITORIES
 _TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
 _DISALLOWED_BASE_BRANCH = re.compile(
     r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
@@ -107,44 +106,52 @@ def _is_disallowed_upstream_repository(repository):
     return _normalize_repo_slug(repository) in DISALLOWED_UPSTREAM_REPOSITORIES
 
 
-def classify_filing_policy(repository, *, requires_issue_link=False, introduces_public_api=False):
-    """Classify the recommended upstream filing flow for a target repository.
+def classify_filing_policy(repository, *, requires_issue_approval=False, requires_issue_link=False,
+                           introduces_public_api=False):
+    """Classify the recommended maintainer upstream filing flow for a target repository.
 
-    Tiers:
+    Modes:
     - rfc_or_case_library: new public API or Config-switch workarounds default to Case Library
       recommended config (or an RFC/Feature Issue before any PR).
-    - issue_first: large/high-scrutiny repos or repos whose templates request a linked Issue —
-      open one concise Bug Issue first, wait for maintainer triage, then open a single PR with
-      `Fixes #<issue>`.
-    - direct_pr_allowed: smaller / direct-PR-friendly repos — follow CONTRIBUTING.md; a minimal
-      bugfix may open an Issue first or 1 focused PR directly (still paced, never burst-submitted).
+    - issue_approval_required: repositories with a hard bot/maintainer approval gate (e.g. PEFT) —
+      open 1 concise Bug Issue first without leaking the exact patch, claim ownership of the fix,
+      and open the PR immediately once approved.
+    - paired_issue_and_pr: all other upstream repos — open Bug Issue + PR as an immediate pair
+      (`Fixes #<issue>`) in the same session to avoid PR sniping, paced at <= 1 active PR per repo.
     """
     slug = _normalize_repo_slug(repository)
     if introduces_public_api:
         return {
             'tier': 'rfc_or_case_library',
             'open_issue_first': True,
+            'pair_issue_and_pr': False,
             'max_concurrent_per_repo': 1,
             'repository': slug or None,
             'reason': 'New public API or Config-switch changes default to the Case Library (or an RFC Issue first).',
         }
-    if slug in ISSUE_FIRST_REPOSITORIES or requires_issue_link:
-        why = (f'{slug} is a high-scrutiny upstream repository'
-               if slug in ISSUE_FIRST_REPOSITORIES
-               else 'Repository guidelines request a triaged/linked Issue')
+    if slug in ISSUE_APPROVAL_REQUIRED_REPOSITORIES or requires_issue_approval:
+        why = (f'{slug} enforces maintainer Issue approval before PRs can stay open'
+               if slug in ISSUE_APPROVAL_REQUIRED_REPOSITORIES
+               else 'Repository enforces Issue approval before opening a PR')
         return {
-            'tier': 'issue_first',
+            'tier': 'issue_approval_required',
             'open_issue_first': True,
+            'pair_issue_and_pr': False,
             'max_concurrent_per_repo': 1,
             'repository': slug or None,
-            'reason': f'{why}; open 1 concise Bug Issue first and wait for maintainer triage before opening a PR.',
+            'reason': (f'{why}; open 1 concise repro-only Bug Issue (no patch spoiler), '
+                       'state that a tested fix is ready, and open the PR once approved.'),
         }
+    note = ('Repository guidelines ask for a linked Issue; '
+            if requires_issue_link else '')
     return {
-        'tier': 'direct_pr_allowed',
+        'tier': 'paired_issue_and_pr',
         'open_issue_first': False,
+        'pair_issue_and_pr': True,
         'max_concurrent_per_repo': 1,
         'repository': slug or None,
-        'reason': 'Check CONTRIBUTING.md; a minimal bugfix may open an Issue first or 1 focused PR directly (paced).',
+        'reason': (f'{note}submit Bug Issue + PR as an immediate pair (Fixes #<issue>) to prevent '
+                   'PR sniping, paced at at most 1 active submission per repository.'),
     }
 
 

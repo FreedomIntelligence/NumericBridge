@@ -8,16 +8,16 @@ All upstream pull requests filed from NumericBridge diagnoses—whether drafted 
 - **Real maintained branch only**: Target `main` (or an active maintained official release branch with `ref_kind="branch"` and `pr_target_eligible=true` in `upstream_status.py`). Never target a Git version tag (e.g., `v0.15.0`, `0.7.5`), never invent a branch name (e.g., `community-0.7.5-backport`), and never target a frozen historical branch. When a defect is already fixed on upstream `main` and no active maintained release branch exists, default to `contribution_decision={"decision": "fixed_upstream", "fixed_in": "..."}` (no `PatchCandidate` / PR draft) so community users still get the upgrade path without unmergeable backport drafts.
 - **No duplicate or cross-linked PRs**: Before filing publicly, verify the defect is still present on the latest target branch and check open upstream PRs for merged/overlapping work. Never add `Related: #<other-pr>` cross-links to unrelated PRs; link only our own paired tracking Issue via `Fixes #<issue>`.
 
-## 2. Maintainer-Side Tiered Upstream Filing Policy (Issue-First vs. Direct PR)
+## 2. Maintainer-Side Upstream Filing Policy (Anti-Sniping & Paced)
 
 Runners/contributors only submit confirmed patch drafts to the NumericBridge inbox; **community maintainers** make all upstream filing decisions during backend review (also surfaced by `tools/pr_draft.py:classify_filing_policy` and the admin inbox):
 
-1. **Tier 1 — High-scrutiny / large upstream repositories** (`huggingface/transformers`, `huggingface/peft`, `vllm-project/vllm`, `vllm-project/vllm-ascend`, `modelscope/ms-swift`, `pytorch/pytorch`, `sgl-project/sglang`, and any repository whose `CONTRIBUTING.md` or PR template requests a triaged/linked Issue):
-   - **Open one concise Bug Issue first**, matching `.github/ISSUE_TEMPLATE*` (minimal reproducer + measured numerical gap; omit internal NumericBridge metadata).
-   - **Wait for maintainer triage/confirmation** before opening the PR, then open a single focused PR citing `Fixes #<issue>`.
-   - **Pace submissions**: keep at most **1 active submission per repository** at a time; never burst-submit multiple PRs to the same repository.
-2. **Tier 2 — Smaller / direct-PR-friendly repositories** (e.g., `axolotl-ai-cloud/axolotl`, `hiyouga/LlamaFactory`, `OpenRLHF/OpenRLHF`, `THUDM/slime`):
-   - Follow the repository's `CONTRIBUTING.md`: a minimal, well-tested bugfix may either open an Issue first or open **1** focused PR directly (still paced; never burst-submit).
+1. **Approval-gated repositories only** (repositories with a hard bot/maintainer gate requiring Issue triage approval before a PR can stay open, e.g. `huggingface/peft`):
+   - **Open one concise Bug Issue first** matching `.github/ISSUE_TEMPLATE*` — include **symptoms, minimal reproducer, and expected behavior ONLY** (**do not leak the exact line-by-line code patch in the Issue** to avoid third-party PR sniping).
+   - State explicitly that the issue author already has a tested fix & regression tests ready to open once triaged/assigned, then open the PR (`Fixes #<issue>`) immediately upon approval.
+2. **All other upstream repositories** (including `huggingface/transformers`, `vllm-project/vllm`, `vllm-project/vllm-ascend`, `modelscope/ms-swift`, `THUDM/slime`, `axolotl-ai-cloud/axolotl`, `hiyouga/LlamaFactory`, `OpenRLHF/OpenRLHF`, `huggingface/accelerate`, `flashinfer-ai/flashinfer`, etc.):
+   - **Submit Issue + PR as an immediate pair** (open the concise Bug Issue and immediately open the paired PR citing `Fixes #<issue>` in the same session so there is no unguarded window for PR sniping).
+   - **Pace submissions strictly**: keep at most **1 active submission per repository** at a time; never burst-submit multiple PRs to the same repository.
 3. **New public API / Config-switch changes (maintainer triage)**:
    - During inbox review, **default to Case Library only**: publish the verified workaround/recommended configuration in NumericBridge without opening an unsolicited upstream PR.
    - Only if upstream adoption is clearly needed, open an RFC / Feature Issue first to align with maintainers before submitting code.

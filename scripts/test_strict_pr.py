@@ -309,27 +309,30 @@ class StrictPRTests(unittest.TestCase):
     def test_tiered_filing_policy_classification(self):
         from tools.pr_draft import classify_filing_policy, inspect_repo
 
-        t1 = classify_filing_policy('huggingface/transformers')
-        self.assertEqual(t1['tier'], 'issue_first')
-        self.assertTrue(t1['open_issue_first'])
-        self.assertEqual(t1['max_concurrent_per_repo'], 1)
+        gated = classify_filing_policy('https://github.com/huggingface/peft.git')
+        self.assertEqual(gated['tier'], 'issue_approval_required')
+        self.assertTrue(gated['open_issue_first'])
+        self.assertFalse(gated['pair_issue_and_pr'])
+        self.assertEqual(gated['max_concurrent_per_repo'], 1)
 
-        t1_url = classify_filing_policy('https://github.com/huggingface/peft.git')
-        self.assertEqual(t1_url['tier'], 'issue_first')
+        gated_flag = classify_filing_policy('owner/custom', requires_issue_approval=True)
+        self.assertEqual(gated_flag['tier'], 'issue_approval_required')
 
-        t1_guide = classify_filing_policy('axolotl-ai-cloud/axolotl', requires_issue_link=True)
-        self.assertEqual(t1_guide['tier'], 'issue_first')
+        paired_tf = classify_filing_policy('huggingface/transformers')
+        self.assertEqual(paired_tf['tier'], 'paired_issue_and_pr')
+        self.assertFalse(paired_tf['open_issue_first'])
+        self.assertTrue(paired_tf['pair_issue_and_pr'])
 
-        t2 = classify_filing_policy('axolotl-ai-cloud/axolotl')
-        self.assertEqual(t2['tier'], 'direct_pr_allowed')
-        self.assertFalse(t2['open_issue_first'])
+        paired_vllm = classify_filing_policy('vllm-project/vllm', requires_issue_link=True)
+        self.assertEqual(paired_vllm['tier'], 'paired_issue_and_pr')
+        self.assertTrue(paired_vllm['pair_issue_and_pr'])
 
         rfc = classify_filing_policy('axolotl-ai-cloud/axolotl', introduces_public_api=True)
         self.assertEqual(rfc['tier'], 'rfc_or_case_library')
         self.assertTrue(rfc['open_issue_first'])
 
-        info = inspect_repo(self.repo, ref='main', repository='huggingface/transformers')
-        self.assertEqual(info['filing_policy']['tier'], 'issue_first')
+        info = inspect_repo(self.repo, ref='main', repository='huggingface/peft')
+        self.assertEqual(info['filing_policy']['tier'], 'issue_approval_required')
         self.assertEqual(info['issue_templates'], [])
 
 
