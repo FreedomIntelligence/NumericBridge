@@ -203,7 +203,8 @@ class Issue(Record):
     classification: Literal['confirmed-defect', 'numerical-discrepancy', 'unconfirmed-hypothesis']
     trigger: Text
     expected: Text
-    observed: Text
+    observed: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000), Field(
+        description='Concrete failure or numerical discrepancy on the real workload/model/hardware (never use H20Z; prefer NVIDIA H200). Include measured error magnitude when numerical.')]
     reproducer: Text | None = None
     references: list[PublicReference] = Field(default_factory=list, max_length=8)
     limitations: list[Text] = Field(default_factory=list, max_length=8)
@@ -248,7 +249,7 @@ class FocusedVerification(Record):
     patched: PatchedPass
     coverage: Coverage
     metrics: Annotated[list[Measurement], Field(min_length=1, max_length=40,
-        description='Pair the metric that describes the problem under the same workload, configuration and definition.')]
+        description='Pair the metric that describes the problem under the same workload, configuration and definition. For precision/numerical defects, include measured numerical error (e.g. relative L2/RMSE, max abs error, NLL delta, or nonfinite count) alongside any test-pass metric rather than only a binary test count.')]
     references: list[PublicReference] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode='after')

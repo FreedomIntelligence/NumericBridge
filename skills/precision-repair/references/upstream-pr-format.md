@@ -14,8 +14,8 @@ Contributors submit confirmed patch drafts only to the NumericBridge inbox; **ma
 
 | Case | Maintainer policy |
 |---|---|
-| **Approval-gated repos** (hard bot/maintainer gate requiring Issue triage approval before PR, e.g. `huggingface/peft`) | Open one concise Bug Issue first matching `.github/ISSUE_TEMPLATE*` with **symptoms, minimal reproducer, and expected behavior only** (never leak the line-by-line patch in the Issue to prevent PR sniping). Note that a tested fix + regression tests are ready, then open the PR (`Fixes #<issue>`) immediately upon approval. |
-| **All other upstream repos** (`transformers`, `vllm`, `vllm-ascend`, `ms-swift`, `slime`, `axolotl`, `LlamaFactory`, `OpenRLHF`, `accelerate`, `flashinfer`, etc.) | Submit **Issue + PR as an immediate pair** in the same session (`Fixes #<issue>`) to close the sniping window. Pace submissions to the same repo over time (hours/days apart)—never burst-submit multiple PRs to one repo at once. |
+| **Approval-gated repos** (hard bot/maintainer gate requiring Issue triage approval before PR, e.g. `huggingface/peft`, `pytorch/pytorch` `actionable` label) | Open one concise Bug Issue first matching `.github/ISSUE_TEMPLATE*` with **symptoms, minimal reproducer, and expected behavior only** (never leak the line-by-line patch in the Issue to prevent PR sniping). Note that a tested fix + regression tests are ready, then open the PR (`Fixes #<issue>`) immediately upon approval. |
+| **All other upstream repos** (`transformers` standalone single-file PR or Issue-first for modular parents; paired Issue+PR on `vllm`, `vllm-ascend`, `diffusers`, `ms-swift`, `slime`, `axolotl`, `LlamaFactory`, `OpenRLHF`, `accelerate`, `flashinfer`, `lmdeploy`, `ROLL`, etc.) | Submit **Issue + PR as an immediate pair** in the same session (`Fixes #<issue>`) to close the sniping window (or standalone PR when repo `CONTRIBUTING.md` specifies it for focused single-file fixes). Pace submissions to the same repo over time (hours/days apart)—never burst-submit multiple PRs to one repo at once. |
 | **New public API / config-switch changes** | Default to **Case Library only** (publish verified workaround/recommended config without an unsolicited PR). Only open an RFC/Feature Issue first if upstream adoption is clearly warranted. |
 
 ## 3. Two-Stage Body Convention
@@ -55,6 +55,7 @@ When `prepare_contribution` runs without a local upstream clone (`format_status=
 
    <1-line honest scope limitation; add AI-assistance + human diff review disclosure in the repo's designated section when required.>
    ```
+   - **Preserve quantitative precision evidence & case deep-link**: For numerical/precision PRs, carry over the real workload/model/hardware context (zero `H20Z`) and measured Before/After metric rows (e.g., relative RMSE/L2, max abs error, NLL error, nonfinite count) directly from `review_evidence[*].upstream_pr_draft` rather than replacing them with only a toy dtype assertion, and link the published `https://numericbridge.com/#/cases/<case_id>`.
    - **Strip internal inbox metadata** (`Attached diff SHA-256`, `Native on target: Pending`, `## Patch` blocks): GitHub displays the diff natively.
    - **Avoid bare cross-PR `#<num>` references** (only link our own tracking Issue with `Fixes #<issue>`).
 3. **Minimal regression test**: Include a clean unit/regression test matching the repo's layout and linters (`compileall`, `pytest`, `black`/`isort`/`ruff`).

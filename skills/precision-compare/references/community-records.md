@@ -12,6 +12,7 @@ Archive **measurements**, never raw outputs. Follow [the contribution workflow](
 
 **Patch evidence rules:**
 - Include a focused red/green result, coverage, exact tested base, diff digest, and scope label (`operator`, `component`, or `end-to-end`).
+- **Precision metrics required**: For numerical/precision defects, state the real workload/model/hardware in `observed` (never `H20Z`; use `NVIDIA H200`) and pair the measured numerical error (`relative-l2`, `rmse`, `max-abs-error`, `nll-error`, `nonfinite-count`, etc.) in `verification.metrics` alongside any test-pass metric—never collapse a precision bug to only a binary test count.
 - **A focused pass never changes original acceptance.**
 - Include a minimal public reproducer or public evidence link. Keep raw logits, tensors, private inputs, full logs, and environment receipts local.
 

@@ -349,6 +349,45 @@ class StrictPRTests(unittest.TestCase):
         self.assertEqual(info['filing_policy']['tier'], 'issue_approval_required')
         self.assertEqual(info['issue_templates'], [])
 
+        pt_gated = classify_filing_policy('pytorch/pytorch')
+        self.assertEqual(pt_gated['tier'], 'issue_approval_required')
+        self.assertTrue(pt_gated['open_issue_first'])
+
+    def test_pr_draft_check_warns_on_precision_draft_without_quantitative_metrics(self):
+        from tools.pr_draft import check as check_pr_draft
+
+        base_doc = dict(
+            repository='huggingface/transformers',
+            base_branch='main',
+            title='Preserve float64 logits in loss_utils',
+            guidance_urls=[],
+            pending_checks=[],
+            template_source='numericbridge_default',
+        )
+        weak = base_doc | {
+            'body_markdown': (
+                '## Problem\nFP64 logits are cast to float32.\n\n'
+                '## Change\nPreserve float64 dtype.\n\n'
+                '## Validation\nAdded a dtype assertion test.\n\n'
+                '## Patch\n```diff\n- x.float()\n+ x\n```\n\n'
+                '---\n*Diagnosed and verified with [NumericBridge](https://numericbridge.com).*\n'
+            )
+        }
+        weak_report = check_pr_draft(weak)
+        self.assertEqual(weak_report['status'], 'ok')
+        self.assertTrue(any('quantitative Before/After' in w for w in weak_report['warnings']), weak_report)
+
+        strong = base_doc | {
+            'body_markdown': weak['body_markdown'].replace(
+                'Added a dtype assertion test.',
+                '| Metric | Before | After | Unit |\n| --- | ---: | ---: | --- |\n'
+                '| nll-abs-error | 7.83e-5 | 0.0 | nat/token |',
+            )
+        }
+        strong_report = check_pr_draft(strong)
+        self.assertEqual(strong_report['status'], 'ok')
+        self.assertEqual(strong_report['warnings'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

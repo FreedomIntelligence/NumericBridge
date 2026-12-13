@@ -75,9 +75,19 @@ DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
 })
 ISSUE_APPROVAL_REQUIRED_REPOSITORIES = frozenset({
     'huggingface/peft',
+    'pytorch/pytorch',
 })
 # Backward-compatible alias for callers checking approval-gated repos.
 ISSUE_FIRST_REPOSITORIES = ISSUE_APPROVAL_REQUIRED_REPOSITORIES
+_PRECISION_TOPIC_RE = re.compile(
+    r'\b(?:fp32|fp64|float32|float64|bf16|bfloat16|fp16|float16|autocast|precision|overflow|underflow|nan|nonfinite|softmax|cfg|rounding|rmsnorm)\b',
+    re.I,
+)
+_MARKDOWN_TABLE_SEP_RE = re.compile(r'^\s*\|[\s:-]+\|', re.M)
+_QUANT_METRIC_RE = re.compile(
+    r'(?:\b\d+(?:\.\d+)?e[-+]?\d+\b|\b0\.0\d+\b|\b(?:rmse|l2|ulp|nat/token|max\s+abs|relative\s+error|nonfinite|bitwise|2\*\*\d+)\b|(?:->|→)\s*`?[\d.\w-]+)',
+    re.I,
+)
 _TAG_LIKE_BRANCH = re.compile(r'^v?\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.]+)?$', re.I)
 _DISALLOWED_BASE_BRANCH = re.compile(
     r'(?:^|/)(?:tags|refs)/|^(?:community-|local-|numericbridge-|fix/|feat/|pr-)|backport',
@@ -532,8 +542,17 @@ def check(document):
             problems.append('attribution name required for named credit')
         elif name.strip() not in body:
             problems.append(f'named discoverer attribution {name.strip()!r} missing from body_markdown')
+    warnings = []
+    precision_probe = f"{document.get('title', '')}\n{body[:400]}"
+    if body and _PRECISION_TOPIC_RE.search(precision_probe):
+        if not _MARKDOWN_TABLE_SEP_RE.search(body) and not _QUANT_METRIC_RE.search(body):
+            warnings.append(
+                'precision/numerical draft lacks quantitative Before/After metrics '
+                '(e.g. relative L2/RMSE, max abs error, NLL delta, or nonfinite count); '
+                'include measured error values alongside any test-pass count'
+            )
     return dict(status='ok' if not problems else 'problems', problems=problems,
-                pending_checks=document.get('pending_checks', []))
+                warnings=warnings, pending_checks=document.get('pending_checks', []))
 
 
 def main(argv=None):
