@@ -20,12 +20,32 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index', 'validate_search_receipt']
+__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index', 'validate_search_receipt', 'UPSTREAM_LIBRARIES']
 FIELDS = ('hardware', 'model', 'library', 'task', 'version', 'model_size')
 CORE = ('hardware', 'model', 'library')
 STATUSES = ('needs-input', 'matched', 'no-keyword-match', 'related-only', 'no-records')
 TRANSPORTS = ('mcp', 'local_file', 'https')
 MAX_BYTES = 16 * 1024 * 1024
+# Cross-hardware downstream porting stack -> upstream analogous library lineage.
+# Used for cross-hardware isomorphic defect recall (excluding hardware-specific RC6 defects).
+UPSTREAM_LIBRARIES = {
+    'vllm_ascend': ('vllm',),
+    'vllm-ascend': ('vllm',),
+    'mindspeed': ('megatron core', 'megatron-lm'),
+    'mindspeed-llm': ('megatron core', 'megatron-lm', 'mindspeed'),
+    'mindspeed_llm': ('megatron core', 'megatron-lm', 'mindspeed'),
+    'mindspeed-rl': ('megatron core', 'megatron-lm', 'mindspeed'),
+    'mindspeed_rl': ('megatron core', 'megatron-lm', 'mindspeed'),
+    'triton-ascend': ('triton',),
+    'triton_ascend': ('triton',),
+    'sgl-kernel-npu': ('sglang',),
+    'sgl_kernel_npu': ('sglang',),
+    'torch_npu': ('pytorch',),
+    'torch-npu': ('pytorch',),
+    'flaggems': ('triton', 'pytorch'),
+    'flag_gems': ('triton', 'pytorch'),
+    'flag-gems': ('triton', 'pytorch'),
+}
 
 
 def _key(value):
@@ -239,7 +259,93 @@ def _match_upstream_prs(case_id, issue_title, target_libs, issue_decision, solut
     return prs
 
 
-def _collect_known_defects(index, normalized, terms, *, defect_limit, include_workflows, upstream_by_case=None):
+def _hardware_family(name, index):
+    if not name:
+        return None
+    platforms = hardware_platforms(name, index)
+    if len(platforms) == 1:
+        low = _key(platforms[0])
+        for rule in index.get('hardware_rules') or ():
+            if _key(rule.get('name', '')) == low:
+                return rule.get('family')
+    low = _key(name)
+    for rule in index.get('hardware_rules') or ():
+        if _key(rule.get('name', '')) == low:
+            return rule.get('family')
+    cleaned = re.sub(r'\bno\s+(?:model\s+or\s+)?(?:accelerators?|gpus?|npus?)\b', ' ', low)
+    families = []
+    for rule in index.get('hardware_rules') or ():
+        try:
+            if re.search(rule['pattern'], cleaned) and rule.get('family'):
+                families.append(rule['family'])
+        except (KeyError, TypeError, re.error):
+            continue
+    non_cpu = [f for f in families if f != 'cpu']
+    return non_cpu[0] if non_cpu else (families[0] if families else None)
+
+
+def _upstream_lib_keys(req_lib, index):
+    if not req_lib:
+        return set()
+    canon = _canonical_lib_key(req_lib, index)
+    variants = {req_lib, canon, req_lib.replace('_', '-'), req_lib.replace('-', '_'),
+                canon.replace('_', '-'), canon.replace('-', '_')}
+    out = set()
+    for var in variants:
+        for target in UPSTREAM_LIBRARIES.get(var, ()):
+            out.add(_key(target))
+            ck = _canonical_lib_key(target, index)
+            if ck:
+                out.add(ck)
+    out.discard(req_lib)
+    out.discard(canon)
+    return out
+
+
+def _extract_taxonomy(issue, linked_sols):
+    if isinstance(issue, dict) and isinstance(issue.get('taxonomy'), dict) and issue['taxonomy']:
+        return issue['taxonomy']
+    for sol in linked_sols or ():
+        if isinstance(sol, dict) and isinstance(sol.get('taxonomy'), dict) and sol['taxonomy']:
+            return sol['taxonomy']
+    return None
+
+
+def _entry_hw_families(configs, issue, target_lib_keys, index, fallback_families):
+    subset = list(configs)
+    rec_ids = set(issue.get('record_ids') or ()) if isinstance(issue, dict) else set()
+    if rec_ids:
+        by_rec = [c for c in subset if (c.get('record') or {}).get('id') in rec_ids]
+        if by_rec:
+            subset = by_rec
+    if target_lib_keys:
+        by_lib = [c for c in subset if target_lib_keys.intersection(c.get('keys', {}).get('library') or ())]
+        if not by_lib:
+            by_lib = [
+                c for c in subset
+                if any(target_lib_keys.intersection(lib.get('keys') or ()) for lib in (c.get('libraries') or ()))
+            ]
+        if by_lib:
+            subset = by_lib
+    fams = set()
+    for cfg in subset:
+        for p in (cfg.get('platforms') or ()) or (cfg.get('keys', {}).get('hardware') or ()):
+            fam = _hardware_family(p, index)
+            if fam:
+                fams.add(fam)
+    return fams or fallback_families
+
+
+def _is_hw_specific_defect(taxonomy):
+    if not isinstance(taxonomy, dict):
+        return False
+    if taxonomy.get('hw_divergence_specific') is True:
+        return True
+    return str(taxonomy.get('root_cause') or '').strip() == 'RC6_BACKEND_HW_ADAPT'
+
+
+def _collect_known_defects(index, normalized, terms, *, defect_limit, include_workflows,
+                           upstream_by_case=None, include_upstream_lineage=True):
     """Cross-hardware/cross-model recall of confirmed library/model defects and tracked upstream PRs."""
     if defect_limit <= 0:
         return []
@@ -247,6 +353,8 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
     req_model = _key(normalized['model'])
     req_task = normalized['task']
     req_hw = _key(normalized['hardware'])
+    req_hw_family = _hardware_family(normalized['hardware'], index)
+    upstream_lib_keys = _upstream_lib_keys(req_lib, index) if include_upstream_lineage else set()
     if not (req_lib or req_model or terms):
         return []
 
@@ -303,6 +411,7 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
         model_match = exact_model_match or arch_match
         task_match = (not req_task) or (req_task in case_tasks)
         hw_match = bool(req_hw) and (req_hw in case_hw_keys)
+        case_hw_families = {fam for p in (case_hw_labels or list(case_hw_keys)) if (fam := _hardware_family(p, index))}
         latest = _latest_date(case)
 
         entries = []
@@ -330,15 +439,32 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
                         target_lib_labels.append(tlib)
             effective_lib_keys = target_lib_keys or case_fw_keys
             lib_match = bool(req_lib) and (req_lib in effective_lib_keys)
+            upstream_lib_match = (not lib_match) and bool(upstream_lib_keys) and bool(upstream_lib_keys.intersection(effective_lib_keys))
+            taxonomy = _extract_taxonomy(issue, linked_sols)
+            entry_hw_fams = _entry_hw_families(configs, issue, target_lib_keys, index, case_hw_families)
+            same_hw_family_confirmed = bool(req_hw_family and entry_hw_fams and req_hw_family in entry_hw_fams)
+            cross_hw_family = bool(req_hw_family and entry_hw_fams and req_hw_family not in entry_hw_fams)
+
+            # Prevent negative transfer: never surface hardware-specific (RC6 / hw_divergence_specific)
+            # defects across different accelerator families (or via upstream lineage without confirmed same-family evidence).
+            if _is_hw_specific_defect(taxonomy):
+                if cross_hw_family:
+                    continue
+                if upstream_lib_match and not same_hw_family_confirmed:
+                    continue
 
             if lib_match and model_match:
                 tier, match_scope = 0, 'library+model'
             elif lib_match:
                 tier, match_scope = 1, 'library'
+            elif upstream_lib_match and model_match:
+                tier, match_scope = 2, 'upstream_library+model'
+            elif upstream_lib_match:
+                tier, match_scope = 3, 'upstream_library'
             elif model_match and task_match:
-                tier, match_scope = 2, 'model_family'
+                tier, match_scope = 4, 'model_family'
             elif not (req_lib or req_model) and terms:
-                tier, match_scope = 3, 'keyword'
+                tier, match_scope = 5, 'keyword'
             else:
                 continue
 
@@ -403,14 +529,26 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
                 supporting_case_ids=[case['id']],
                 supporting_case_count=1,
                 guidance=(
+                    'Known upstream isomorphic defect with an upstream PR on the analogous library; verify whether '
+                    'it reproduces on this downstream target hardware (a downstream port may still be required) and '
+                    'rule out immediately if divergence is hardware-specific (RC6).'
+                    if (upstream_lib_match and prs) else
                     'Known defect already tracked by an upstream PR; verify whether it reproduces on your target '
                     'hardware (valuable cross-hardware supporting evidence) and record with '
                     'decision=record_only + reason=existing_upstream_pr instead of drafting a duplicate PR.'
                     if prs else
+                    'Known upstream isomorphic defect from analogous library; verify whether it reproduces on '
+                    'this target hardware before reusing its fix, and rule out immediately if divergence is '
+                    'hardware-specific (RC6).'
+                    if upstream_lib_match else
                     'Known cross-hardware/cross-model defect; check whether it reproduces on your target hardware '
                     'and reuse or validate its recorded fix before bisecting from scratch.'
                 ),
             )
+            if taxonomy is not None:
+                item['taxonomy'] = deepcopy(taxonomy)
+            if upstream_lib_match:
+                item['upstream_lineage'] = True
             dedup_key = ('pr', prs[0]['url'].lower()) if len(prs) == 1 else ('title', tuple(sorted(effective_lib_keys)), _key(title))
             raw_items.append((rank, dedup_key, item))
 
@@ -442,7 +580,8 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
 
 
 def search(index, request, *, limit=20, offset=0, related_limit=0, defect_limit=10,
-           include_workflows=False, allow_alternatives=False, upstream_by_case=None):
+           include_workflows=False, allow_alternatives=False, upstream_by_case=None,
+           include_upstream_lineage=True):
     """Return bounded configuration retrieval; scientific recommendation support is index-owned."""
     _valid_index(index)
     for value, lower, upper, name in ((limit, 1, 100, 'limit'), (offset, 0, 100000, 'offset'),
@@ -451,8 +590,9 @@ def search(index, request, *, limit=20, offset=0, related_limit=0, defect_limit=
         if type(value) is not int or not lower <= value <= upper:
             raise ValueError(f'{name} must be an integer between {lower} and {upper}')
     normalized = normalize_request(request, index)
-    if type(include_workflows) is not bool or type(allow_alternatives) is not bool:
-        raise ValueError('Workflow/alternative options must be booleans')
+    if (type(include_workflows) is not bool or type(allow_alternatives) is not bool or
+            type(include_upstream_lineage) is not bool):
+        raise ValueError('Workflow/alternative/upstream-lineage options must be booleans')
     missing = [f for f in CORE if not normalized[f]]
     terms = _key(normalized['query']).split()
     matches, related, choices, alternatives, gaps = [], [], [], [], set()
@@ -518,6 +658,7 @@ def search(index, request, *, limit=20, offset=0, related_limit=0, defect_limit=
     known_defects = _collect_known_defects(
         index, normalized, terms, defect_limit=defect_limit,
         include_workflows=include_workflows, upstream_by_case=upstream_by_case,
+        include_upstream_lineage=include_upstream_lineage,
     )
     return dict(kind='community-search', schema_version=1, normalized_request=normalized, missing_input=missing, status=status,
                 snapshot=dict(sources=deepcopy(index['sources']), policy_version=index['policy_version'],
@@ -631,6 +772,8 @@ def main():
                         help='maximum cross-hardware/cross-model known defects to return (0-30; default 10)')
     parser.add_argument('--include-workflows', action='store_true')
     parser.add_argument('--allow-alternatives', action='store_true')
+    parser.add_argument('--no-upstream-lineage', action='store_true',
+                        help='disable cross-hardware upstream library lineage recall in known_defects (for ablations)')
     parser.add_argument('--output', type=Path, help='new output file; existing paths are rejected')
     args = parser.parse_args()
     try:
@@ -642,7 +785,8 @@ def main():
         index, receipt = load_index(args.index, args.sha256)
         result = search(index, request, limit=args.limit, offset=args.offset, related_limit=args.related_limit,
                         defect_limit=args.defect_limit,
-                        include_workflows=args.include_workflows, allow_alternatives=args.allow_alternatives)
+                        include_workflows=args.include_workflows, allow_alternatives=args.allow_alternatives,
+                        include_upstream_lineage=not args.no_upstream_lineage)
         result['retrieval'] = receipt
         text = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
         if args.output:

@@ -136,6 +136,7 @@ def register_search(
         defect_limit: DefectLimit = 10,
         allow_alternatives: bool = False,
         include_workflows: bool = False,
+        include_upstream_lineage: bool = True,
     ) -> dict[str, Any]:
         """Search by target hardware, model, tested framework (library), and task.
 
@@ -158,7 +159,8 @@ def register_search(
         result = search(index, request, limit=limit, offset=offset, related_limit=related_limit,
                         defect_limit=defect_limit,
                         include_workflows=include_workflows, allow_alternatives=allow_alternatives,
-                        upstream_by_case=upstream_cache.load() or None)
+                        upstream_by_case=upstream_cache.load() or None,
+                        include_upstream_lineage=include_upstream_lineage)
         result['retrieval'] = index_identity.copy()
         return result
 

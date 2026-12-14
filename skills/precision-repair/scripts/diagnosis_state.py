@@ -31,6 +31,8 @@ record --state S --hypothesis H --label LABEL --finding TEXT [--evidence P ...]
   as a check when within the check budget.
 conclude --state S --classification setup_capture|unsupported|expected_policy|
   inherent_difference|supported_defect|unresolved --summary TEXT [--next-check TEXT]
+  [--root-cause RC1..RC6] [--error-propagation EP1..EP6]
+  [--intervention INT1..INT6] [--hw-divergence-specific true|false]
 decide --state S --hypothesis H --ownership OWNER --decision DECISION --reason REASON
   [--repository R] [--component C] [--target-branch B] [--upstream-main ST]
   [--upstream-release ST] [--upstream-pinned ST] [--pinned-ref REF] [--fixed-in VERSION]
@@ -87,6 +89,18 @@ _UPSTREAM_PR_URL = re.compile(
 UPSTREAM = ('present', 'fixed', 'absent', 'unknown')
 DRAFT_CHECKS = ('applies_cleanly', 'repo_style_test', 'native_on_target', 'performance', 'template_body')
 DRAFT_DECISIONS = ('pr_draft_main', 'backport_draft')
+ROOT_CAUSES = (
+    'RC1_SEMANTICS_STATE', 'RC2_IMPL_LAYOUT', 'RC3_OP_ALGO',
+    'RC4_PRECISION_SCALE', 'RC5_PARALLEL_NONDET', 'RC6_BACKEND_HW_ADAPT',
+)
+ERROR_PROPAGATIONS = (
+    'EP1_SCALAR_MASKING', 'EP2_SILENT_LOGIT_OUTPUT', 'EP3_NAN_INF_EXPLOSION',
+    'EP4_NONDET_EXEC_DRIFT', 'EP5_RL_SCORE_TRAIN_INSTAB', 'EP6_GUARDED_CORRUPTION',
+)
+INTERVENTIONS = (
+    'INT1_BUG_FIX', 'INT2_PRECISION_SCALE_ALIGN', 'INT3_PARALLEL_CONFIG_ALIGN',
+    'INT4_DETERMINISM_CTRL', 'INT5_FAIL_FAST_GUARD_FALLBACK', 'INT6_KERNEL_LOWERING_REWRITE',
+)
 DISALLOWED_UPSTREAM_REPOSITORIES = frozenset({
     'freedomintelligence/numericbridge',
     'freedomintelligence/numericbridge-admin',
@@ -252,10 +266,38 @@ def record(state, hid, label, finding, evidence=(), control=None, command=None, 
     return cid
 
 
-def conclude(state, classification, summary, next_check=None):
+def _normalize_taxonomy(root_cause=None, error_propagation=None, intervention=None, hw_divergence_specific=None):
+    if root_cause is None and error_propagation is None and intervention is None and hw_divergence_specific is None:
+        return None
+    tax = {}
+    for value, allowed, field in (
+        (root_cause, ROOT_CAUSES, 'root_cause'),
+        (error_propagation, ERROR_PROPAGATIONS, 'error_propagation'),
+        (intervention, INTERVENTIONS, 'intervention'),
+    ):
+        if value is not None:
+            if value not in allowed:
+                raise ValueError(f'{field} must be one of ' + '|'.join(allowed))
+            tax[field] = value
+    if hw_divergence_specific is not None:
+        if isinstance(hw_divergence_specific, bool):
+            tax['hw_divergence_specific'] = hw_divergence_specific
+        elif isinstance(hw_divergence_specific, str) and hw_divergence_specific.strip().lower() in ('true', 'false'):
+            tax['hw_divergence_specific'] = hw_divergence_specific.strip().lower() == 'true'
+        else:
+            raise ValueError('hw_divergence_specific must be true or false')
+    return tax
+
+
+def conclude(state, classification, summary, next_check=None, *,
+             root_cause=None, error_propagation=None, intervention=None, hw_divergence_specific=None):
     if classification not in CLASSES:
         raise ValueError('classification must be one of ' + '|'.join(CLASSES))
-    state['conclusion'] = dict(classification=classification, summary=summary, next_check=next_check, at=_now())
+    entry = dict(classification=classification, summary=summary, next_check=next_check, at=_now())
+    tax = _normalize_taxonomy(root_cause, error_propagation, intervention, hw_divergence_specific)
+    if tax is not None:
+        entry['taxonomy'] = tax
+    state['conclusion'] = entry
 
 
 def decide(state, hid, ownership, decision, reason, repository=None, component=None, target_branch=None,
@@ -417,6 +459,11 @@ def render(state):
     c = state.get('conclusion')
     if c:
         lines += [f"- Conclusion: **{c['classification']}** — {c['summary']}"]
+        if isinstance(c.get('taxonomy'), dict) and c['taxonomy']:
+            t_map = c['taxonomy']
+            parts = [f"{k}={t_map[k]}" for k in ('root_cause', 'error_propagation', 'intervention', 'hw_divergence_specific') if k in t_map]
+            if parts:
+                lines.append(f"- Taxonomy: {', '.join(parts)}")
         if c.get('next_check'):
             lines.append(f"- Next check: {c['next_check']}")
     nxt = next_action(state)
@@ -458,7 +505,8 @@ def main(argv=None):
                  'label', 'finding', 'control', 'status', 'classification', 'summary', 'next-check', 'output',
                  'blocker', 'ownership', 'decision', 'reason', 'repository', 'component', 'target-branch',
                  'upstream-main', 'upstream-release', 'upstream-pinned', 'pinned-ref', 'fixed-in', 'fixed-commit',
-                 'upgrade-blocker', 'draft', 'operator-verdict', 'existing-pr', 'existing-case', 'case-dir'):
+                 'upgrade-blocker', 'draft', 'operator-verdict', 'existing-pr', 'existing-case', 'case-dir',
+                 'root-cause', 'error-propagation', 'intervention', 'hw-divergence-specific'):
         parser.add_argument('--' + name)
     parser.add_argument('--run-command', dest='run_command')
     parser.add_argument('--cost', default='native')
@@ -503,7 +551,9 @@ def main(argv=None):
                 sys.stdout.write(text)
             return 0
         elif args.command == 'conclude':
-            conclude(state, args.classification, args.summary, args.next_check)
+            conclude(state, args.classification, args.summary, args.next_check,
+                     root_cause=args.root_cause, error_propagation=args.error_propagation,
+                     intervention=args.intervention, hw_divergence_specific=args.hw_divergence_specific)
         elif args.command == 'next':
             result = next_action(state)
             print(json.dumps(result, ensure_ascii=False))
