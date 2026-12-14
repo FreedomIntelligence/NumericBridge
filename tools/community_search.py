@@ -377,7 +377,8 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
     for case in sorted(index['cases'], key=lambda c: c['id']):
         if case['category'] == 'workflow-benchmark' and not include_workflows:
             continue
-        if terms and not all(term in case['search_text'] for term in terms):
+        term_match = (not terms) or all(term in case['search_text'] for term in terms)
+        if terms and not term_match and not (req_lib or req_model):
             continue
         configs = case.get('configurations') or []
         issues = [i for i in (case.get('issues') or []) if i.get('classification') == 'confirmed-defect']
@@ -501,6 +502,7 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
                 ))
 
             rank = (
+                0 if term_match else 1,
                 tier,
                 0 if task_match else 1,
                 0 if prs else 1,
@@ -549,6 +551,8 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
                 item['taxonomy'] = deepcopy(taxonomy)
             if upstream_lib_match:
                 item['upstream_lineage'] = True
+            if terms and not term_match:
+                item['query_fallback'] = True
             dedup_key = ('pr', prs[0]['url'].lower()) if len(prs) == 1 else ('title', tuple(sorted(effective_lib_keys)), _key(title))
             raw_items.append((rank, dedup_key, item))
 

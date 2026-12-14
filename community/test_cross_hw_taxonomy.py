@@ -430,6 +430,37 @@ class CrossHwTaxonomyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 diagnosis_state.conclude(state, 'supported_defect', 'bad ep', error_propagation='EP1_SILENT_METRIC_DRIFT')
 
+    def test_soft_query_fallback_preserves_term_priority_and_rc6_guard(self):
+        idx = _fake_index()
+        # 1. Exact query match on upstream vLLM ranks ahead of non-matching same-lib vllm_ascend fallback
+        req_match = dict(hardware='Ascend 910C', model='Llama-4-Scout', library='vllm-ascend', task='inference', query='chunked')
+        res_match = search(idx, req_match, defect_limit=10, include_upstream_lineage=True)
+        defects = res_match['known_defects']
+        self.assertGreaterEqual(len(defects), 2)
+        self.assertEqual(defects[0]['issue_id'], 'iss-vllm-iso')
+        self.assertNotIn('query_fallback', defects[0])
+        fb = next(d for d in defects if d['issue_id'] == 'iss-va-cann-rc6')
+        self.assertTrue(fb.get('query_fallback'))
+        # Cross-family GPU RC6 remains blocked even during soft fallback
+        ids_match = [d['issue_id'] for d in defects]
+        self.assertNotIn('iss-vllm-sm90-rc6', ids_match)
+        self.assertNotIn('iss-cmp-gpu-only-rc6', ids_match)
+
+        # 2. Unmatched query on library-anchored request falls back in tier order instead of returning []
+        req_miss = dict(hardware='Ascend 910C', model='Llama-4-Scout', library='vllm-ascend', task='inference', query='rare_op_xyz')
+        res_miss = search(idx, req_miss, defect_limit=10, include_upstream_lineage=True)
+        self.assertEqual(res_miss['matches'], [])
+        self.assertEqual(res_miss['related'], [])
+        miss_ids = [d['issue_id'] for d in res_miss['known_defects']]
+        self.assertEqual(miss_ids[:2], ['iss-va-cann-rc6', 'iss-vllm-iso'])
+        self.assertNotIn('iss-vllm-sm90-rc6', miss_ids)
+        self.assertNotIn('iss-cmp-gpu-only-rc6', miss_ids)
+        self.assertTrue(all(d.get('query_fallback') is True for d in res_miss['known_defects']))
+
+        # 3. Unanchored keyword-only search (no library/model) keeps strict term filtering
+        res_kw_only = search(idx, dict(query='rare_op_xyz'), defect_limit=10, include_upstream_lineage=True)
+        self.assertEqual(res_kw_only['known_defects'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
