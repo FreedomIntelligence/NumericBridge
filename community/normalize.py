@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import shutil
 
-from tools.operator_optimization import check as check_operator_optimization
+from tools.operator_optimization import check as check_operator_optimization, passing_kernel_case
 from tools.pr_draft import check as check_pr_draft
 from .records.catalog import Catalog
 from .records.search import compile_index
@@ -17,7 +17,10 @@ from .records.submission import (SITE, Submissions, encode, validate_draft_envel
 
 
 def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def normalize_acceptance(value):
@@ -37,18 +40,34 @@ def normalize_acceptance(value):
     return None, False
 
 
+def _row_nonfinite_contradiction(row):
+    runs = row.get('repeat_errors', [])
+    if not isinstance(runs, list):
+        return True
+    for sample in (row, *runs):
+        if not isinstance(sample, dict):
+            return True
+        count = sample.get('nonfinite', 0)
+        mismatches = sample.get('nonfinite_mismatches', None if count else 0)
+        if type(count) is not int or count < 0 or type(mismatches) is not int or mismatches != 0:
+            return True
+    return False
+
+
 def _grade_variant(variant_report, performance_variants=None, name=None, *, bound=None):
     cases = variant_report.get('cases') or {}
     measured_failure = any(isinstance(row, dict) and (row.get('within_bound') is False
+                           or _row_nonfinite_contradiction(row)
                            or (_finite(row.get('error')) and _finite(bound) and row['error'] > bound))
                            for row in cases.values())
     within_bound = (bool(cases) and variant_report.get('within_bound') is True and _finite(bound)
                     and not measured_failure
-                    and all(isinstance(row, dict) and _finite(row.get('error')) and 0 <= row['error'] <= bound
-                            for row in cases.values()))
+                    and all(passing_kernel_case(row, bound) for row in cases.values()))
     reproducible = variant_report.get('reproducible')
-    repeated = bool(cases) and all(isinstance(row, dict) and type(row.get('repeats')) is int and row['repeats'] >= 2
-                                   and row.get('reproducible') is True for row in cases.values())
+    repeated = reproducible is True and bool(cases) and all(
+        isinstance(row, dict) and type(row.get('repeats')) is int and row['repeats'] >= 2
+        and row.get('reproducible') is True and isinstance(row.get('repeat_errors'), list)
+        and len(row['repeat_errors']) == row['repeats'] for row in cases.values())
     ratios = [c.get('to_floor') for c in cases.values() if isinstance(c, dict) and _finite(c.get('to_floor'))]
     max_to_floor = max(ratios) if ratios else None
     errors = [c.get('error') for c in cases.values() if isinstance(c, dict) and _finite(c.get('error'))]

@@ -12,7 +12,8 @@
 
 | 目录 / 仓库 | 归属与职责 |
 |---|---|
-| [skills/](../skills/numericbridge/SKILL.md) | 5 个可安装 Skill（`numericbridge`、`framework-adapt`、`precision-compare`、`precision-repair`、`operator-optimize`）及其专用脚本与参考文档 |
+| [skills/](../skills/numericbridge/SKILL.md) | 6 个可安装 Skill：5 个大模型精度工作流 Skill（`numericbridge`、`framework-adapt`、`precision-compare`、`precision-repair`、`operator-optimize`）+ 1 个独立算子库 PR 工作流 Skill（`ops-pr`，与大模型收件箱工作流解耦）及其专用脚本与参考文档 |
+| [ops-pr](../skills/ops-pr/SKILL.md) | 独立算子库 PR 工作流。五个入口调用 `tools/ops_pr/`，执行在线查重、静态审计、沙箱验证、模板预检、经授权的 AtomGit 提交和只读分诊。C9 和性能声明要求同一提交的精度与性能证据。运行产物及恢复日志保存在安装目录外的 `$WORK_DIR`。 |
 | [tools/](../tools/README.md) | 跨 Skill 复用的工作流编排、案例引导（`bootstrap_case.py`）、环境对齐检查（`check_env_parity.py`）、CPU 参考规划（`cpu_reference.py`）、配方索引（`recipe_lookup.py`）、日志摘要（`summarize_log.py`）与证据工具 |
 | [community/](../community/README.md) | `site/` 记录前端版本 pin；`records/` 提供校验与检索；`mcp_search.py` / `mcp_submission.py` / `intake.py` 提供社区检索与投稿服务；正式数据由 [服务器目录](community-storage.md) 发布 |
 | [scripts/](../scripts/README.md) | 独立 Skill 安装导出、搜索索引生成、仓库与发布校验脚本 |

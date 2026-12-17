@@ -36,7 +36,7 @@ workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"
 ```
 
-On Linux you can use `sha256sum -c "$archive.sha256"` instead. The workflow ZIP keeps the Agent Skills layout: point your client at the extracted directory or install all five folders together. It includes the shared tools, but no community records or search index. [Updates and checkout-based installation](tools/README.md#portable-skills)
+On Linux you can use `sha256sum -c "$archive.sha256"`. The `workflow-v0.3.1` ZIP contains five core skills. Current source exports also include the standalone `ops-pr` skill. Install the folders from one version together. The bundle includes shared tools and excludes community records and search indexes. [Updates and checkout-based installation](tools/README.md#portable-skills)
 
 **Develop from source.** Use `git clone --depth 1 https://github.com/FreedomIntelligence/NumericBridge.git` for a clean current checkout without the historical catalog objects. Full Git history still contains independently published older revisions.
 
@@ -57,6 +57,7 @@ The [workflow](skills/numericbridge/references/workflow.md) loads only the metho
 - [Precision Compare](skills/precision-compare/SKILL.md) — capture, comparison, and fixed-profile acceptance
 - [Precision Repair](skills/precision-repair/SKILL.md) — triage, localization, repair, and original-workload verification
 - [Operator Optimize](skills/operator-optimize/SKILL.md) — FP64-targeted config, backend, and kernel optimization with paired timing
+- [Ops PR](skills/ops-pr/SKILL.md) — a standalone operator-library workflow with live collision checks, sandboxed regressions, precision checks, [C9 performance evidence](skills/ops-pr/references/track-performance.md), template validation, authorized AtomGit submission and read-only triage. Model diagnosis retains its inbox-only workflow.
 
 Task recipes & profiles: [Inference](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [Diffusion / Video](skills/precision-compare/references/diffusion.md) ([`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md), pure-NumPy `compare_media.py` SSIM/PSNR/temporal checks).
 

@@ -36,7 +36,7 @@ workflow="numericbridge-workflow-$version"
 shasum -a 256 -c "$archive.sha256" && mkdir "$workflow" && unzip "$archive" -d "$workflow"
 ```
 
-在 Linux 上也可以使用 `sha256sum -c "$archive.sha256"`。工作流 ZIP 保持 Agent Skills 安装结构：让客户端从解压目录加载，或把五个目录一起安装。包内含共享工具，不含社区记录或检索索引。[更新与从仓库安装](tools/README.md#portable-skills)
+在 Linux 上可用 `sha256sum -c "$archive.sha256"`。发行包 `workflow-v0.3.1` 包含五个核心技能。当前源码导出还包含独立的 `ops-pr` 技能。请一起安装同一版本的所有目录。包内含共享工具，不含社区记录或检索索引。[更新与从仓库安装](tools/README.md#portable-skills)
 
 **需要源码时**，用 `git clone --depth 1 https://github.com/FreedomIntelligence/NumericBridge.git` 获取干净的当前版本；完整 Git 历史仍保留以前公开发布过的记录。
 
@@ -57,6 +57,7 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 - [Precision Compare](skills/precision-compare/SKILL.md) — 采集对比与固定档位验收
 - [Precision Repair](skills/precision-repair/SKILL.md) — 分诊定位、最小修复与原任务复验
 - [Operator Optimize](skills/operator-optimize/SKILL.md) — 面向 FP64 的配置、后端与算子优化（附配对耗时）
+- [Ops PR](skills/ops-pr/SKILL.md) — 独立算子库 PR 工作流，支持在线查重、沙箱回归、精度校验、[C9 性能证据核验](skills/ops-pr/references/track-performance.md)、模板检查、经授权的 AtomGit 提交和只读分诊。模型诊断仍只通过收件箱交付。
 
 任务配方与判定档位：[推理](skills/precision-compare/references/inference.md) · [SFT](skills/precision-compare/references/sft.md) · [RL](skills/precision-compare/references/rl.md) · [扩散 / 视频生成](skills/precision-compare/references/diffusion.md)（[`nb-diffusion-v1`](skills/precision-compare/references/acceptance.md)，内置纯 NumPy `compare_media.py` SSIM / PSNR / 时序一致性比对）。
 

@@ -27,7 +27,7 @@ from tools.community_search import load_index, search
 
 Use the [download and verification steps](../README.md#getting-started) to install
 without a checkout. For updates, verify and extract the new version into a fresh
-directory, then switch the client to it or replace all five installed skill
+directory, then switch the client to it or replace all installed skill
 folders together. Keep the previous directory if you need to roll back.
 
 For an unreleased checkout, export from the repository root:
@@ -40,6 +40,18 @@ Checkout installs and new ZIP builds bundle this package once inside Compare's
 `scripts/tools/`, without community record data or a search index. Once installed, the skills do not
 require a checkout, the RSI package or `PYTHONPATH`. Installation and local
 workflow execution do not fetch the community index.
+
+### Operator library pull requests
+
+Current source exports include [Ops PR](../skills/ops-pr/SKILL.md) alongside
+the five model-precision skills. Its five wrappers resolve `tools.ops_pr` in
+the shared Compare package. Use a private `$WORK_DIR` outside the export for
+all snapshots, reports and the submission journal. The verifier runs static
+checks before sandboxed structured tests. Preflight and submission replay the
+signed receipt against the pinned commits. C9 and any public performance claim
+require [paired timing and full precision evidence](../skills/ops-pr/references/track-performance.md).
+Submission defaults to a dry run. Live writes require explicit authorization
+and a POSIX journal lock. The watch command only reads PR state.
 
 ### Test a catalog index locally
 

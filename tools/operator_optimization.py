@@ -62,7 +62,7 @@ def _check_kernel_check(report, problems):
     if not isinstance(report, dict):
         problems.append('kernel_check must be an object')
         return
-    if report.get('kind') != 'kernel-check' or report.get('schema_version') != 1:
+    if report.get('kind') != 'kernel-check' or type(report.get('schema_version')) is not int or report.get('schema_version') != 1:
         problems.append('kernel_check must have kind="kernel-check" and schema_version=1')
     for key in ('dtype', 'baseline'):
         _require_text(report.get(key), f'kernel_check.{key}', problems)
@@ -80,6 +80,20 @@ def _check_kernel_check(report, problems):
                 continue
             if 'within_bound' not in row or not isinstance(row['within_bound'], bool):
                 problems.append(f'kernel_check.variants.{name}.within_bound must be a boolean')
+            for cid, case in row['cases'].items():
+                if not isinstance(case, dict):
+                    problems.append(f'kernel_check.variants.{name}.cases.{cid} must be an object')
+                    continue
+                repeats = case.get('repeat_errors', [])
+                if not isinstance(repeats, list) or any(
+                    not isinstance(r, dict) or ('nonfinite_mismatches' in r and not _measured_error(r))
+                    or (row.get('within_bound') is True and r.get('nonfinite_mismatches', 0) != 0)
+                    for r in [case, *repeats]
+                ):
+                    problems.append(f'kernel_check.variants.{name}.cases.{cid} has contradictory nonfinite evidence')
+                elif (row.get('within_bound') is True and ('within_bound' in case or 'repeat_errors' in case)
+                      and not passing_kernel_case(case, report.get('bound'))):
+                    problems.append(f'kernel_check.variants.{name}.cases.{cid} contradicts the passing verdict')
     perf = report.get('performance')
     if not isinstance(perf, dict) or perf.get('status') not in ('measured', 'not_measured'):
         problems.append('kernel_check.performance.status must be "measured" or "not_measured"')
@@ -125,17 +139,46 @@ def _text(value):
 
 
 def _finite(value):
-    return type(value) is int or (type(value) is float and math.isfinite(value))
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _measured_error(case):
     case = _object(case)
     error = case.get('error')
     count = case.get('nonfinite', 0)
+    mismatches = case.get('nonfinite_mismatches')
+    if type(count) is not int or count < 0:
+        return False
+    if 'nonfinite_mismatches' in case:
+        if type(mismatches) is not int or mismatches < 0:
+            return False
+        if mismatches > 0:
+            return error in (None, math.inf) and case.get('within_bound') is False
     if _finite(error) and error >= 0:
-        return type(count) is int and count == 0
-    return (error in (None, math.inf) and type(count) is int and count > 0
+        if count == 0:
+            return True
+        # Matched nonfinite contract: explicit nonfinite_mismatches == 0 allows valid finite errors.
+        return mismatches == 0
+    return (error in (None, math.inf)
+            and (count > 0 or (mismatches is not None and mismatches > 0))
             and case.get('within_bound') is False)
+
+
+def passing_kernel_case(case, bound):
+    """Check a passing summary against every provided measurement, including the worst error."""
+    if not isinstance(case, dict) or not _finite(bound) or bound < 0:
+        return False
+    runs = case.get('repeat_errors', [])
+    if not isinstance(runs, list) or ('repeat_errors' in case and not runs):
+        return False
+    for sample in (case, *runs):
+        if (not isinstance(sample, dict) or sample.get('within_bound') is not True
+                or not _measured_error(sample) or not _finite(sample.get('error')) or sample['error'] > bound):
+            return False
+    return not runs or case['error'] == max(run['error'] for run in runs)
 
 
 def _wire_report(report):
@@ -149,9 +192,10 @@ def _wire_report(report):
     runs = [run for case in cases if isinstance(case, dict) and isinstance(case.get('repeat_errors'), list)
             for run in case['repeat_errors']]
     for case in cases + runs:
-        if isinstance(case, dict) and type(case.get('nonfinite')) is int and case['nonfinite'] > 0:
+        if isinstance(case, dict):
             for key in ('error', 'max_error', 'to_floor'):
-                if case.get(key) == math.inf:
+                val = case.get(key)
+                if isinstance(val, float) and not math.isfinite(val):
                     case[key] = None
     return report
 
@@ -161,9 +205,21 @@ def _measured_repeats(case, bound):
     count = _object(case).get('repeats')
     if (type(count) is not int or count < 2 or not isinstance(runs, list) or len(runs) != count
             or type(case.get('reproducible')) is not bool or not _finite(bound) or bound < 0
+            or not _measured_error(case)
             or not all(_measured_error(run) for run in runs)):
         return False
-    errors = [run['error'] if _finite(run.get('error')) else math.inf for run in runs]
+    run_mismatches = [run.get('nonfinite_mismatches', 0) for run in runs]
+    if any(type(m) is not int or m < 0 for m in run_mismatches):
+        return False
+    case_mm = case.get('nonfinite_mismatches')
+    if case_mm is not None and case_mm != max(run_mismatches):
+        return False
+    if case_mm is None and any(m > 0 for m in run_mismatches):
+        return False
+    errors = [
+        run['error'] if (_finite(run.get('error')) and run.get('nonfinite_mismatches', 0) == 0) else math.inf
+        for run in runs
+    ]
     worst = max(errors)
     return (case.get('error') in (None, math.inf) if worst == math.inf else case.get('error') == worst) and (
         case.get('within_bound') is (worst <= bound)
@@ -234,7 +290,7 @@ def _round_gaps(document):
 
 def validate_verdict_report(report):
     """Validate an operator_verdict.py report before trusting handoff reading/entry."""
-    if not isinstance(report, dict) or report.get('kind') != 'operator-verdict' or report.get('schema_version') != 1:
+    if not isinstance(report, dict) or report.get('kind') != 'operator-verdict' or type(report.get('schema_version')) is not int or report.get('schema_version') != 1:
         raise ValueError('verdict report must have kind="operator-verdict" and schema_version=1')
     reading = report.get('reading')
     if reading not in READINGS:
@@ -317,7 +373,7 @@ def check(document, *, entities=None, historical=False):
             problems.append('missing field: ' + key)
     if document.get('kind') != 'operator-optimization':
         problems.append('kind must be "operator-optimization"')
-    if document.get('schema_version') != 1:
+    if type(document.get('schema_version')) is not int or document.get('schema_version') != 1:
         problems.append('schema_version must be 1')
     if 'issue' in document:
         _require_text(document.get('issue'), 'issue', problems)

@@ -169,14 +169,29 @@ def _is_disallowed_base_branch(base_branch):
         return False
     cleaned = base_branch.strip()
     return bool(_TAG_LIKE_BRANCH.fullmatch(cleaned) or _DISALLOWED_BASE_BRANCH.search(cleaned))
+GITHUB_PR_TEMPLATE_CANDIDATES = (
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    '.github/pull_request_template.md',
+    'PULL_REQUEST_TEMPLATE.md',
+)
+GITCODE_PR_TEMPLATE_CANDIDATES = (
+    '.gitcode/PULL_REQUEST_TEMPLATE.md',
+    '.gitcode/PULL_REQUEST_TEMPLATE.zh-CN.md',
+    '.gitcode/pull_request_template.md',
+    'PULL_REQUEST_TEMPLATE.md',
+)
 PR_TEMPLATE_CANDIDATES = (
     '.github/PULL_REQUEST_TEMPLATE.md',
     '.github/pull_request_template.md',
+    '.gitcode/PULL_REQUEST_TEMPLATE.md',
+    '.gitcode/PULL_REQUEST_TEMPLATE.zh-CN.md',
+    '.gitcode/pull_request_template.md',
     'PULL_REQUEST_TEMPLATE.md',
 )
 CONTRIBUTING_CANDIDATES = (
     'CONTRIBUTING.md',
     '.github/CONTRIBUTING.md',
+    '.gitcode/CONTRIBUTING.md',
     'docs/contributing/overview.md',
     'docs/CONTRIBUTING.md',
 )
@@ -241,22 +256,52 @@ def _extract_headings(markdown):
 
 
 def inspect_repo(repo, ref='HEAD', repository=None):
-    """Inspect a local target-repo clone at `ref` for PR/Issue templates and contribution guides."""
+    """Inspect a local target-repo clone at `ref` for platform-isolated PR/Issue templates."""
     repo = Path(repo)
     resolved_ref, commit = _resolve_ref(repo, ref)
-    template_paths = []
-    for path in PR_TEMPLATE_CANDIDATES:
-        if _git_show(repo, resolved_ref, path) is not None and path not in template_paths:
-            template_paths.append(path)
-    for path in _git_ls(repo, resolved_ref, '.github/PULL_REQUEST_TEMPLATE'):
-        if path.lower().endswith('.md') and path not in template_paths:
-            template_paths.append(path)
-    issue_templates = [
-        path for path in _git_ls(repo, resolved_ref, '.github/ISSUE_TEMPLATE')
-        if path.lower().endswith(('.yml', '.yaml', '.md'))
-    ]
+
+    def _collect_platform(prefix_dir, candidates):
+        found_pr = []
+        for path in candidates:
+            if _git_show(repo, resolved_ref, path) is not None and path not in found_pr:
+                found_pr.append(path)
+        for path in _git_ls(repo, resolved_ref, f'{prefix_dir}/PULL_REQUEST_TEMPLATE'):
+            if path.lower().endswith('.md') and path not in found_pr:
+                found_pr.append(path)
+        found_iss = [
+            path for path in _git_ls(repo, resolved_ref, f'{prefix_dir}/ISSUE_TEMPLATE')
+            if path.lower().endswith(('.yml', '.yaml', '.md'))
+        ]
+        return found_pr, found_iss
+
+    gh_pr, gh_iss = _collect_platform('.github', GITHUB_PR_TEMPLATE_CANDIDATES)
+    gc_pr, gc_iss = _collect_platform('.gitcode', GITCODE_PR_TEMPLATE_CANDIDATES)
+    has_gc_specific = any(p.startswith('.gitcode/') for p in (*gc_pr, *gc_iss)) or (
+        _git_show(repo, resolved_ref, '.gitcode/CONTRIBUTING.md') is not None
+    )
+    has_gh_specific = any(p.startswith('.github/') for p in (*gh_pr, *gh_iss)) or (
+        _git_show(repo, resolved_ref, '.github/CONTRIBUTING.md') is not None
+    )
+
+    repo_str = str(repository or '').lower()
+    if 'gitcode.com' in repo_str or 'atomgit.com' in repo_str:
+        is_gitcode = True
+    elif 'github.com' in repo_str:
+        is_gitcode = False
+    elif has_gc_specific and not has_gh_specific:
+        is_gitcode = True
+    else:
+        is_gitcode = False
+
+    template_paths = gc_pr if is_gitcode else gh_pr
+    issue_templates = gc_iss if is_gitcode else gh_iss
+    contributing_candidates = (
+        ('CONTRIBUTING.md', '.gitcode/CONTRIBUTING.md', 'docs/contributing/overview.md', 'docs/CONTRIBUTING.md')
+        if is_gitcode
+        else ('CONTRIBUTING.md', '.github/CONTRIBUTING.md', 'docs/contributing/overview.md', 'docs/CONTRIBUTING.md')
+    )
     contributing_paths = []
-    for path in CONTRIBUTING_CANDIDATES:
+    for path in contributing_candidates:
         if _git_show(repo, resolved_ref, path) is not None and path not in contributing_paths:
             contributing_paths.append(path)
 
@@ -267,19 +312,30 @@ def inspect_repo(repo, ref='HEAD', repository=None):
 
     guide_text = '\n'.join(_git_show(repo, resolved_ref, p) or '' for p in (*template_paths, *contributing_paths))
     requires_dco = bool(re.search(r'(?:Signed-off-by|\bDCO\b|git commit -s)', guide_text, re.IGNORECASE))
-    requires_issue_link = bool(re.search(r'(?:Fixes\s+#|related\s+issue|issue\s+link)', guide_text, re.IGNORECASE))
-    requires_tests = bool(re.search(r'(?:unit\s+test|pytest|regression\s+test|test\s+plan)', guide_text, re.IGNORECASE))
+    requires_cla = bool(re.search(r'(?:\bCLA\b|cann-cla|贡献者许可协议|CLA\s*协议)', guide_text, re.IGNORECASE))
+    requires_issue_link = bool(re.search(
+        r'(?:Fixes\s+#|Closes\s+#|related\s+issue|issue\s+link|关联的\s*Issue|关联\s*Issue)',
+        guide_text,
+        re.IGNORECASE,
+    ))
+    requires_tests = bool(re.search(
+        r'(?:unit\s+test|pytest|regression\s+test|test\s+plan|单元测试|回归测试|测试文件|测试是否全部通过|##\s*测试)',
+        guide_text,
+        re.IGNORECASE,
+    ))
     requires_checklist = '- [ ]' in guide_text or '- [x]' in guide_text
 
     return {
         'ref': ref,
         'commit': commit,
+        'platform': 'gitcode' if is_gitcode else 'github',
         'has_pr_template': bool(template_paths),
         'pr_templates': template_paths,
         'issue_templates': issue_templates,
         'template_headings': template_headings,
         'contributing_files': contributing_paths,
         'requires_dco': requires_dco,
+        'requires_cla': requires_cla,
         'requires_issue_link': requires_issue_link,
         'requires_tests': requires_tests,
         'requires_checklist': requires_checklist,
@@ -443,6 +499,7 @@ def scaffold(decision, sections, upstream=None, guidance_urls=(), repo=None, ref
             'template_headings': repo_info['template_headings'],
             'contributing_files': repo_info['contributing_files'],
             'requires_dco': repo_info['requires_dco'],
+            'requires_cla': repo_info['requires_cla'],
             'requires_issue_link': repo_info['requires_issue_link'],
             'requires_tests': repo_info['requires_tests'],
             'requires_checklist': repo_info['requires_checklist'],

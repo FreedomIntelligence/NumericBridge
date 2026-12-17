@@ -9,22 +9,26 @@ from pathlib import Path
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
-INSTALLABLE_SKILLS = ('framework-adapt', 'numericbridge', 'operator-optimize', 'precision-compare', 'precision-repair')
+INSTALLABLE_SKILLS = ('framework-adapt', 'numericbridge', 'operator-optimize', 'ops-pr', 'precision-compare', 'precision-repair')
 COMMUNITY_DATA_NAMES = {'community-search.json', 'search-index.json', 'evaluations.json',
                         'repairs.json', 'relations.json'}
 
 
 def check_workflow_file(path):
-    """Reject catalog files and renamed catalog JSON, not numerical fixtures or search code."""
+    """Reject catalog files, runtime artifacts, and lockfiles from standalone exports."""
     path = Path(path)
-    if path.name.lower() in COMMUNITY_DATA_NAMES:
-        raise ValueError(f'Community record data cannot be bundled: {path}')
+    if path.name.lower() in COMMUNITY_DATA_NAMES or path.suffix.lower() == '.lock':
+        raise ValueError(f'Runtime or community data cannot be bundled: {path}')
+    if {'ops-pr', 'ops_pr'}.intersection(path.parts) and path.suffix.lower() not in {'.md', '.py'}:
+        raise ValueError(f'Unexpected operator workflow artifact: {path}')
     if path.suffix.lower() != '.json':
         return
     try:
         data = json.loads(path.read_bytes())
     except (UnicodeDecodeError, json.JSONDecodeError):
         return
+    if isinstance(data, dict) and str(data.get('kind', '')).startswith('ops-pr-'):
+        raise ValueError(f'Runtime ops-pr artifact cannot be bundled: {path}')
     if isinstance(data, dict) and (
             data.get('kind') == 'numericbridge-search-index' or
             ('schema_version' in data and
