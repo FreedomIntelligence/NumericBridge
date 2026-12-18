@@ -37,7 +37,8 @@ python3 -I -S -B "$OPS/scripts/audit_candidates.py" --repo "$REPO" \
    Supply `OPS_PR_VERIFIER_KEY` through a trusted environment outside the checkout.
 4. Run [preflight_check.py](scripts/preflight_check.py) with the same evidence,
    a fresh complete snapshot, exact branches, CLA status and official PR sections.
-   Review the rendered Issue and PR. Never include credentials or private paths.
+   Review the rendered Issue and PR. Never include credentials, private paths,
+   or internal workflow references (verifier scripts, `$OPS`, `$WORK_DIR`, receipts, or sandbox names).
 5. Preview [pr_lifecycle.py](scripts/pr_lifecycle.py) with `submit --dry-run`.
    Follow the [AtomGit card](references/repo-cann-ops-blas.md) for authorized writes,
    recovery and read-only `watch`. Keep the model-diagnosis inbox separate.

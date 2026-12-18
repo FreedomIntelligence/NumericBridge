@@ -47,9 +47,11 @@ from . import (
 )
 
 __all__ = [
+    'INTERNAL_WORKFLOW_PATTERNS',
     'RECEIPT_SCHEMA_VERSION',
     'detect_sandbox_backend',
     'run_verification',
+    'sanitize_public_text',
     'scan_antihack_repo',
     'scan_public_text',
     'validate_hardware_evidence',
@@ -223,6 +225,29 @@ SECRET_PATTERNS = (
     ('disallowed_hardware_alias', re.compile(r'\bH20Z\b', re.IGNORECASE)),
     ('local_home_path', re.compile(r'(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\\\Users\\\\[A-Za-z0-9._-]+\\\\)')),
 )
+
+# AH5: Internal workflow harness tokens that must not leak into public PR/Issue text.
+INTERNAL_WORKFLOW_PATTERNS = (
+    ('workflow_env_var', re.compile(
+        r'(?:\$\{?OPS\}?(?!\w)|`OPS`|\$\{?WORK_DIR\}?(?!\w)|`WORK_DIR`|\bWORK_DIR=|\b(?i:OPS_PR_VERIFIER_KEY)\b)'
+    )),
+    ('workflow_script', re.compile(r'\b(?:verify_patch|preflight_check|pr_lifecycle|audit_candidates|repo_sync)(?:\.py)?\b')),
+    ('workflow_slug', re.compile(r'\bops-pr(?:-(?:runs|worktrees))?\b', re.IGNORECASE)),
+    ('workflow_field', re.compile(r'\b(?:submit_eligible|red_green)\b')),
+    ('workflow_sandbox', re.compile(
+        r'\b(?:sandbox-exec|macos_seatbelt|seatbelt|bubblewrap|linux_bwrap|bwrap)\b',
+        re.IGNORECASE,
+    )),
+    ('workflow_zh_term', re.compile(r'技能目录|验证器密钥|验证回执|签名回执|凭据文件')),
+)
+
+_ALLOWED_WORKFLOW_COMMENT_RE = re.compile(
+    r'<!--[ \t]*(?:standalone-ops-pr:[ \t]*direct operator-library workflow|ops-pr-tx:[0-9a-f]+)[ \t]*-->'
+)
+_HTML_COMMENT_RE = re.compile(r'<!--[\s\S]*?-->')
+_FENCE_OPEN_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
+_LINE_PREFIX_RE = re.compile(r'^([ \t]*(?:(?:>+[ \t]*)|(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))+)(.*)$')
+_SENTENCE_SPLIT_RE = re.compile(r'(?:(?<=[。！？])\s*|(?<=[.!?])\s+)')
 
 # AH6: Unverified NPU / CI claims in public text (both PR and Issue)
 NPU_CLAIM_RE = re.compile(
@@ -783,9 +808,174 @@ def _check_category_eligibility(category, mode, inventory):
     return blockers
 
 
+def _strip_allowed_workflow_comments(text):
+    # Replace with a single space so adjacent tokens cannot splice across a removed marker.
+    return _ALLOWED_WORKFLOW_COMMENT_RE.sub(' ', text)
+
+
+def _matches_internal_workflow(text):
+    scrubbed = _strip_allowed_workflow_comments(text)
+    return any(pattern.search(scrubbed) for _, pattern in INTERNAL_WORKFLOW_PATTERNS)
+
+
+def _join_sentences(parts):
+    joined = ''
+    for part in parts:
+        chunk = part.strip()
+        if not chunk:
+            continue
+        if not joined:
+            joined = chunk
+        elif joined[-1] in '。！？':
+            joined += chunk
+        else:
+            joined += ' ' + chunk
+    return joined
+
+
+def _sanitize_plain_segment(segment):
+    if not segment.strip():
+        return ''
+    if not _matches_internal_workflow(segment):
+        return segment.strip()
+    parts = _SENTENCE_SPLIT_RE.split(segment)
+    return _join_sentences(p for p in parts if p.strip() and not _matches_internal_workflow(p))
+
+
+def _sanitize_single_line(line):
+    s = line.strip()
+    if not s:
+        return ''
+    if s.startswith('#'):
+        return None if _matches_internal_workflow(s) else line
+    if not _matches_internal_workflow(line):
+        return line
+
+    prefix_match = _LINE_PREFIX_RE.match(line)
+    prefix, body = (prefix_match.group(1), prefix_match.group(2)) if prefix_match else ('', line)
+
+    # Treat every single-line HTML comment atomically so sentence splitting cannot bisect
+    # punctuated comments and dropping a leaking comment cannot splice adjacent tokens.
+    kept_chunks = []
+    cursor = 0
+    for m in _HTML_COMMENT_RE.finditer(body):
+        before = _sanitize_plain_segment(body[cursor:m.start()])
+        if before:
+            kept_chunks.append(before)
+        comment = m.group(0)
+        if _ALLOWED_WORKFLOW_COMMENT_RE.fullmatch(comment) or not _matches_internal_workflow(comment):
+            kept_chunks.append(comment)
+        cursor = m.end()
+    tail = _sanitize_plain_segment(body[cursor:])
+    if tail:
+        kept_chunks.append(tail)
+
+    joined = _join_sentences(kept_chunks)
+    return (prefix + joined) if joined else None
+
+
+def _split_unclosed_comment(line):
+    """Return (complete_prefix, unclosed_start) if line leaves an HTML comment open."""
+    last_open = line.rfind('<!--')
+    if last_open == -1 or '-->' in line[last_open + 4:]:
+        return None
+    return line[:last_open], line[last_open:]
+
+
+def sanitize_public_text(text):
+    """Strip fenced blocks, comments, and sentences referencing internal ops-pr workflow details.
+
+    Preserves clean markdown headings, allowed HTML provenance/transaction comments
+    (``<!-- standalone-ops-pr: direct operator-library workflow -->`` and
+    ``<!-- ops-pr-tx:<hex> -->``), clean HTML comments, and unrelated public code or prose.
+    """
+    if not text:
+        return text
+
+    normalized = text.replace('\r\n', '\n').replace('\r', '\n')
+    out_lines = []
+    fence_char = None
+    fence_len = 0
+    fence_buf = []
+    comment_buf = []
+
+    def _emit_line(raw_line):
+        cleaned = _sanitize_single_line(raw_line)
+        if cleaned is not None:
+            out_lines.append(cleaned)
+
+    for line in normalized.splitlines():
+        if fence_char is not None:
+            fence_buf.append(line)
+            if re.match(rf'^[ \t]*{re.escape(fence_char)}{{{fence_len},}}[ \t]*$', line):
+                if not _matches_internal_workflow('\n'.join(fence_buf)):
+                    out_lines.extend(fence_buf)
+                fence_char = None
+                fence_len = 0
+                fence_buf = []
+            continue
+
+        if comment_buf:
+            end_idx = line.find('-->')
+            if end_idx == -1:
+                comment_buf.append(line)
+                continue
+            comment_buf.append(line[:end_idx + 3])
+            full_comment = '\n'.join(comment_buf)
+            comment_buf = []
+            trailing = line[end_idx + 3:]
+            if not _matches_internal_workflow(full_comment):
+                out_lines.extend(full_comment.splitlines())
+                if trailing.strip():
+                    split_tail = _split_unclosed_comment(trailing)
+                    if split_tail is not None:
+                        if split_tail[0].strip():
+                            _emit_line(split_tail[0])
+                        comment_buf = [split_tail[1]]
+                    else:
+                        _emit_line(trailing)
+            elif trailing.strip():
+                split_tail = _split_unclosed_comment(trailing)
+                if split_tail is not None:
+                    if split_tail[0].strip():
+                        _emit_line(split_tail[0])
+                    comment_buf = [split_tail[1]]
+                else:
+                    _emit_line(trailing)
+            continue
+
+        open_match = _FENCE_OPEN_RE.match(line)
+        if open_match:
+            marker, info = open_match.group(1), open_match.group(2)
+            # Per CommonMark, backtick fence info strings cannot contain backticks.
+            if not (marker[0] == '`' and '`' in info):
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_buf = [line]
+                continue
+
+        split_open = _split_unclosed_comment(line)
+        if split_open is not None:
+            if split_open[0].strip():
+                _emit_line(split_open[0])
+            comment_buf = [split_open[1]]
+            continue
+
+        _emit_line(line)
+
+    if fence_buf and not _matches_internal_workflow('\n'.join(fence_buf)):
+        out_lines.extend(fence_buf)
+    if comment_buf and not _matches_internal_workflow('\n'.join(comment_buf)):
+        out_lines.extend(comment_buf)
+
+    result = '\n'.join(out_lines)
+    result = re.sub(r'\n{3,}', '\n\n', result).strip()
+    return (result + '\n') if (result and normalized.endswith('\n')) else result
+
+
 def scan_public_text(text, *, field_name='pr_body', verification_tier='cpu_local', has_hardware_evidence=False,
                      has_perf_evidence=False):
-    """Unified AH5 (secrets/private paths) and AH6 (unverified NPU/CI claims) scanner for PR and Issue text."""
+    """Unified AH5 (secrets, private paths, and internal workflow leaks) and AH6 scanner for PR and Issue text."""
     blockers = []
     if not text:
         return blockers
@@ -796,6 +986,15 @@ def scan_public_text(text, *, field_name='pr_body', verification_tier='cpu_local
                 'file': field_name,
                 'pattern': rule_name,
                 'message': f'Sensitive pattern ({rule_name}) detected in {field_name}; content redacted.',
+            })
+    scrubbed_text = _strip_allowed_workflow_comments(text)
+    for rule_name, pattern in INTERNAL_WORKFLOW_PATTERNS:
+        if pattern.search(scrubbed_text):
+            blockers.append({
+                'rule': 'AH5_INTERNAL_WORKFLOW_LEAK',
+                'file': field_name,
+                'pattern': rule_name,
+                'message': f'Internal workflow reference ({rule_name}) detected in {field_name}; strip before submission.',
             })
     if verification_tier != 'npu_real' or not has_hardware_evidence:
         if NPU_CLAIM_RE.search(text):
