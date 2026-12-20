@@ -42,7 +42,8 @@ python3 -I -S -B "$OPS/scripts/audit_candidates.py" --repo "$REPO" \
    environment outside the checkout.
 4. Run an isolated-context diff review and [preflight_check.py](scripts/preflight_check.py)
    with the same evidence, a fresh complete snapshot, exact branches, CLA status,
-   real linked Issue (never `"无"`/`"None"` when required), and official PR sections.
+   real linked Issue (never `"无"`/`"None"` when required), and official PR sections
+   (preflight appends the unified single-line NumericBridge attribution footer).
    Review the rendered Issue and PR. Never include credentials, private paths,
    or internal workflow references (verifier scripts, `$OPS`, `$WORK_DIR`, receipts, or sandbox names).
 5. Preview [pr_lifecycle.py](scripts/pr_lifecycle.py) with `submit --dry-run`.

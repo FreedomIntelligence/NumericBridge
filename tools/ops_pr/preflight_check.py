@@ -11,7 +11,11 @@ import shutil
 import subprocess
 import tempfile
 
-from tools.pr_draft import inspect_repo as inspect_pr_templates
+from tools.pr_draft import (
+    _normalize_attribution,
+    inspect_repo as inspect_pr_templates,
+    render_pr_footer,
+)
 
 from . import (
     CATEGORIES,
@@ -115,6 +119,8 @@ def render_pr_body(
     template_headings=None,
     template_raw_text=None,
     provenance_note=None,
+    include_footer=True,
+    attribution=None,
 ):
     """Render PR body strictly matching the target repository's official template headings."""
     sections = dict(sections or {})
@@ -143,6 +149,17 @@ def render_pr_body(
             missing_checks = [cl for cl in checklist_lines if cl[6:].strip() not in joined]
             if missing_checks:
                 parts.append('## Checklist\n' + '\n'.join(missing_checks))
+
+    if include_footer:
+        normalized_attr = _normalize_attribution(attribution)
+        footer = render_pr_footer(normalized_attr, escape_markdown=True)
+        footer_line = footer.splitlines()[-1]
+        rendered_so_far = '\n\n'.join(parts)
+        if (
+            footer_line not in rendered_so_far
+            and 'Diagnosed and verified with [NumericBridge](' not in rendered_so_far
+        ):
+            parts.append(footer)
 
     if provenance_note:
         parts.append(f'<!-- {provenance_note} -->')

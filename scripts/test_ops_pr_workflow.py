@@ -30,7 +30,7 @@ from tools.ops_pr.pr_lifecycle import (
     submit_pr,
     triage_prs,
 )
-from tools.ops_pr.preflight_check import run_preflight
+from tools.ops_pr.preflight_check import render_pr_body, run_preflight
 from tools.ops_pr.repo_sync import api_request, detect_collisions, paginate_api, sync_repo
 from tools.ops_pr.verify_patch import (
     check_evidence, perf_statistics, run_verification, sanitize_public_text,
@@ -965,6 +965,39 @@ class StaticDiffTests(RepoFixture):
         )
         self.assertTrue(linked['submit_eligible'], linked['blockers'])
         self.assertIn('Fixes #13309', linked['rendered_pr_body'])
+        footer_line = (
+            '*Diagnosed and verified with [NumericBridge](https://numericbridge.com) '
+            '([Case Library](https://numericbridge.com/#/cases)).*'
+        )
+        self.assertIn(footer_line, linked['rendered_pr_body'])
+        self.assertLess(
+            linked['rendered_pr_body'].index(footer_line),
+            linked['rendered_pr_body'].index('<!-- standalone-ops-pr:'),
+        )
+        no_footer, _ = render_pr_body(
+            {'description': 'Fix docs.', 'testing': 'Doc check.', 'docs': 'Updated.'},
+            category='C8',
+            issue_number='13309',
+            include_footer=False,
+        )
+        self.assertNotIn('numericbridge.com', no_footer)
+        for existing in (
+            f'Updated.\n\n---\n\n{footer_line}',
+            'Updated.\n\n*Diagnosed and verified with [NumericBridge](https://numericbridge.com) ([Case C-1](https://numericbridge.com/#/cases/C-1)).*',
+        ):
+            dedup_body, _ = render_pr_body(
+                {'description': 'Fix docs.', 'testing': 'Doc check.', 'docs': existing},
+                category='C8',
+                issue_number='13309',
+            )
+            self.assertEqual(dedup_body.count('Diagnosed and verified with [NumericBridge]('), 1)
+        credited, _ = render_pr_body(
+            {'description': 'Fix docs.', 'testing': 'Doc check.', 'docs': 'Updated.'},
+            category='C8',
+            issue_number='13309',
+            attribution={'attribution_mode': 'nickname', 'attribution_name': 'alice_dev'},
+        )
+        self.assertIn('Discovered by alice\\_dev', credited)
 
 
 class StructuredVerificationTests(RepoFixture):
@@ -1267,6 +1300,7 @@ class JournalTests(RepoFixture):
         self.assertEqual(len([r for r in self.opener.calls if r[0] == 'POST']), 3)
         self.assertEqual(self.remote['pulls']['inner_issue_nums'], '301')
         self.assertIn('Fixes #301', self.remote['pulls']['body'])
+        self.assertIn('Diagnosed and verified with [NumericBridge](https://numericbridge.com)', self.remote['pulls']['body'])
         self.assertEqual(self.remote['comments']['body'], '/compile')
         data = json.loads(self.path.read_text())
         self.path.write_text(json.dumps(data | {'pr_number': 999}))
