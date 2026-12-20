@@ -74,6 +74,16 @@ PROTECTED_CI_PATHS = (
 )
 
 TEST_PATH_RE = re.compile(r'(?:^|/)(?:tests?|ut|unittest|experimental)(?:/|$)|_test\.(?:cpp|cc|h|hpp|py)$|^test_.*\.py$', re.IGNORECASE)
+DEPRECATED_APT_PATH_RE = re.compile(r'(?:^|/)op_kernel/(?:.+/)?[^/]+_apt\.cpp$', re.IGNORECASE)
+CLANGXX_TOKEN_RE = re.compile(r'(?:^|[^A-Za-z0-9_])clang\+\+(?:-\d+)?(?=$|[^A-Za-z0-9_])')
+CXX_FALLBACK_TOKEN_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:CXX(?=$|[^A-Za-z0-9_])|g\+\+(?:-\d+)?(?=$|[^A-Za-z0-9_]))')
+BRITTLE_CMD_EXACT_RE = re.compile(r'''\b(?:cmd|command)\s*(?:==|,)\s*["']cd\s+\./''')
+HARDCODED_CASE_COUNT_RE = re.compile(
+    r'(?:\bassertEqual\s*\([^,\n]*\bcase_count\b[^,\n]*,\s*[1-9]\d{2,}\b|\bcase_count\s*==\s*[1-9]\d{2,}\b)'
+)
+UNCHECKED_COMPARE_DATA_RE = re.compile(
+    r'(?:^|[;{}])\s*(?:(?:[A-Za-z_]\w*\s*(?:\.|->|::)|::)\s*)*RunCompareData\s*(?:<[^;()]*>)?\s*\('
+)
 DOC_ONLY_EXTS = frozenset({'.md', '.rst', '.txt'})
 EXAMPLE_DIR_RE = re.compile(r'(?:^|/)(?:examples?|samples?)/', re.IGNORECASE)
 PROD_OP_PATH_RE = re.compile(r'^(?:blas|blasLt|src|kernels?|ops|include)/')
@@ -714,6 +724,267 @@ def _analyze_cpp_tests(text):
     }
 
 
+def _analyze_python_hygiene_ast(source_text, path):
+    """Detect Python 3.11+ unittest APIs, CSV open() missing newline='', and hardcoded clang++ strings via AST."""
+    try:
+        tree = ast.parse(source_text, filename=path)
+    except SyntaxError:
+        return {
+            'py311_test_apis': 0,
+            'csv_open_missing_newline': 0,
+            'clangxx_strings': 0,
+            'has_cxx_fallback': False,
+        }
+
+    csv_aliases = set()
+    csv_direct_funcs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == 'csv':
+                    csv_aliases.add(alias.asname or 'csv')
+        elif isinstance(node, ast.ImportFrom) and node.module == 'csv':
+            for alias in node.names:
+                if alias.name in ('reader', 'DictReader', 'writer', 'DictWriter'):
+                    csv_direct_funcs.add(alias.asname or alias.name)
+
+    def _is_csv_io_call(call):
+        if not isinstance(call, ast.Call):
+            return False
+        fn = call.func
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+            return fn.value.id in csv_aliases and fn.attr in ('reader', 'DictReader', 'writer', 'DictWriter')
+        if isinstance(fn, ast.Name):
+            return fn.id in csv_direct_funcs
+        return False
+
+    def _is_open_missing_newline(expr):
+        if not isinstance(expr, ast.Call):
+            return False
+        fn = expr.func
+        is_open = (isinstance(fn, ast.Name) and fn.id == 'open') or (
+            isinstance(fn, ast.Attribute) and fn.attr == 'open'
+        )
+        if not is_open:
+            return False
+        for kw in expr.keywords:
+            if kw.arg == 'newline':
+                if isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                    return True
+                return False
+        return True
+
+    def _extract_target_names(target):
+        if isinstance(target, ast.Name):
+            return [target.id]
+        if isinstance(target, (ast.Tuple, ast.List)):
+            names = []
+            for elt in target.elts:
+                names.extend(_extract_target_names(elt))
+            return names
+        return []
+
+    docstring_nodes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstring_nodes.add(id(first.value))
+
+    class HygieneVisitor(ast.NodeVisitor):
+        def __init__(self):
+            self.py311_test_apis = 0
+            self.csv_open_missing_newline = 0
+            self.clangxx_strings = 0
+            self.has_cxx_fallback = False
+            self.scopes = [{}]  # stack of var_name -> bool (True if bound to open() missing newline)
+
+        def _is_bad_handle(self, name):
+            for scope in reversed(self.scopes):
+                if name in scope:
+                    return scope[name]
+            return False
+
+        def _visit_fn(self, node):
+            self.scopes.append({})
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                self.scopes[-1][arg.arg] = False
+            if node.args.vararg:
+                self.scopes[-1][node.args.vararg.arg] = False
+            if node.args.kwarg:
+                self.scopes[-1][node.args.kwarg.arg] = False
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        def visit_ClassDef(self, node):
+            self.scopes.append({})
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        def visit_FunctionDef(self, node):
+            self._visit_fn(node)
+
+        def visit_AsyncFunctionDef(self, node):
+            self._visit_fn(node)
+
+        def visit_With(self, node):
+            self._visit_with(node)
+
+        def visit_AsyncWith(self, node):
+            self._visit_with(node)
+
+        def _visit_with(self, node):
+            scope = self.scopes[-1]
+            for item in node.items:
+                self.visit(item.context_expr)
+                if item.optional_vars is not None:
+                    bad = _is_open_missing_newline(item.context_expr)
+                    for name in _extract_target_names(item.optional_vars):
+                        scope[name] = bad
+            for stmt in node.body:
+                self.visit(stmt)
+
+        def visit_Assign(self, node):
+            self.visit(node.value)
+            bad = _is_open_missing_newline(node.value)
+            scope = self.scopes[-1]
+            for target in node.targets:
+                for name in _extract_target_names(target):
+                    scope[name] = bad
+
+        def visit_AnnAssign(self, node):
+            if node.value is not None:
+                self.visit(node.value)
+            bad = _is_open_missing_newline(node.value) if node.value is not None else False
+            scope = self.scopes[-1]
+            for name in _extract_target_names(node.target):
+                scope[name] = bad
+
+        def visit_Call(self, node):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ('enterContext', 'enterClassContext'):
+                self.py311_test_apis += 1
+            if _is_csv_io_call(node):
+                handle_args = list(node.args[:1]) + [
+                    kw.value for kw in node.keywords if kw.arg in ('csvfile', 'f')
+                ]
+                for arg in handle_args:
+                    if _is_open_missing_newline(arg):
+                        self.csv_open_missing_newline += 1
+                    elif isinstance(arg, ast.Name) and self._is_bad_handle(arg.id):
+                        self.csv_open_missing_newline += 1
+            self.generic_visit(node)
+
+        def visit_Constant(self, node):
+            if id(node) in docstring_nodes:
+                return
+            if isinstance(node.value, str):
+                if CLANGXX_TOKEN_RE.search(node.value):
+                    self.clangxx_strings += 1
+                if CXX_FALLBACK_TOKEN_RE.search(node.value):
+                    self.has_cxx_fallback = True
+
+    visitor = HygieneVisitor()
+    visitor.visit(tree)
+    return {
+        'py311_test_apis': visitor.py311_test_apis,
+        'csv_open_missing_newline': visitor.csv_open_missing_newline,
+        'clangxx_strings': visitor.clangxx_strings,
+        'has_cxx_fallback': visitor.has_cxx_fallback,
+    }
+
+
+def _has_top_level_comma(arg_text):
+    """Return True if arg_text contains a comma at parenthesis depth 0 (C preprocessor arg split)."""
+    paren_depth = 0
+    for ch in arg_text:
+        if ch == '(':
+            paren_depth += 1
+        elif ch == ')':
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == ',' and paren_depth == 0:
+            return True
+    return False
+
+
+def _analyze_cpp_ut_quality(text):
+    """Analyze C++ kernel UT pitfalls: discarded RunCompareData, macro arg commas, unwrapped ASSERT_* helpers."""
+    cleaned = re.sub(r'^[ \t]*#(?:[^\n\\]|\\\n)*', '', _cpp_code(text), flags=re.MULTILINE)
+    unchecked_compare = len(UNCHECKED_COMPARE_DATA_RE.findall(cleaned))
+
+    # Exact C-preprocessor check for ASSERT_NO_FATAL_FAILURE / EXPECT_NO_FATAL_FAILURE with >1 macro arg.
+    macro_template_commas = 0
+    for m in re.finditer(r'\b(?:ASSERT|EXPECT)_NO_FATAL_FAILURE\s*\(', cleaned):
+        end = _balanced_end(cleaned, m.end() - 1)
+        arg_text = cleaned[m.end():end - 1]
+        if _has_top_level_comma(arg_text):
+            macro_template_commas += 1
+
+    # Find void helper functions whose bodies contain ASSERT_* (which only returns from the helper).
+    fatal_helpers = set()
+    helper_re = re.compile(
+        r'(?:^|[;{}]|(?:public|protected|private)\s*:)\s*(?:template\s*<[^>{;]+>\s*)?'
+        r'(?:(?:static|inline|virtual)\s+)*void\s+(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*\('
+    )
+    skip_helpers = frozenset({
+        'SetUp', 'TearDown', 'SetUpTestCase', 'TearDownTestCase', 'SetUpTestSuite', 'TearDownTestSuite',
+    })
+    for m in helper_re.finditer(cleaned):
+        name = m.group(1)
+        if name in skip_helpers:
+            continue
+        paren_end = _balanced_end(cleaned, m.end() - 1)
+        pos = paren_end
+        while pos < len(cleaned) and cleaned[pos].isspace():
+            pos += 1
+        qual_m = re.match(r'(?:(?:const|noexcept(?:\s*\([^)]*\))?|override|final)\s*)*\{', cleaned[pos:])
+        if not qual_m:
+            continue
+        brace_pos = pos + qual_m.end() - 1
+        body_end = _balanced_end(cleaned, brace_pos)
+        body = cleaned[brace_pos + 1:body_end - 1]
+        if re.search(r'\bASSERT_[A-Z0-9_]+\s*\(', body):
+            fatal_helpers.add(name)
+
+    unwrapped_fatal_calls = 0
+    unwrapped_helpers_used = set()
+    if fatal_helpers:
+        helper_alt = '|'.join(sorted(re.escape(h) for h in fatal_helpers))
+        call_stmt_re = re.compile(
+            rf'(?:^|[;{{}}])\s*(?:(?:[A-Za-z_]\w*\s*(?:\.|->|::)|::)\s*)*({helper_alt})\s*(?:<[^;()]*>)?\s*\('
+        )
+        fatal_guard_re = re.compile(
+            r'^\s*(?:if\s*\([^;{}]*\bHasFatalFailure\s*\(\s*\)[^;{}]*\)\s*(?:\{[^}]*\breturn\b|return\b)'
+            r'|ASSERT_FALSE\s*\(\s*(?:(?:(?:::\s*)?testing\s*::\s*Test|this)\s*(?:::|->)\s*)?HasFatalFailure\s*\(\s*\)\s*\))'
+        )
+        test_re = re.compile(r'\bTEST(?:_[FP])?\s*\(\s*[^,\)]+\s*,\s*[^\)]+\s*\)\s*\{')
+        for tm in test_re.finditer(cleaned):
+            tend = _balanced_end(cleaned, tm.end() - 1)
+            tbody = cleaned[tm.end():tend - 1]
+            # Mask out properly wrapped ASSERT_NO_FATAL_FAILURE(...) ranges so inner calls are ignored.
+            masked = list(tbody)
+            for wm in re.finditer(r'\bASSERT_NO_FATAL_FAILURE\s*\(', tbody):
+                wend = _balanced_end(tbody, wm.end() - 1)
+                for idx in range(wm.start(), wend):
+                    if masked[idx] != '\n':
+                        masked[idx] = ' '
+            masked_body = ''.join(masked)
+            for cm in call_stmt_re.finditer(masked_body):
+                call_end = _balanced_end(masked_body, cm.end() - 1)
+                semi = masked_body.find(';', call_end)
+                after_stmt = masked_body[semi + 1:] if semi != -1 else ''
+                if fatal_guard_re.match(after_stmt):
+                    continue
+                unwrapped_fatal_calls += 1
+                unwrapped_helpers_used.add(cm.group(1))
+
+    return {
+        'unchecked_compare': unchecked_compare,
+        'macro_template_commas': macro_template_commas,
+        'unwrapped_fatal_calls': unwrapped_fatal_calls,
+        'unwrapped_helpers': sorted(unwrapped_helpers_used),
+    }
+
+
 def _csv_row_multiset(text):
     rows = Counter()
     reader = csv.reader(io.StringIO(text))
@@ -1348,6 +1619,17 @@ def scan_antihack_repo(
                 'message': f'Protected CI/lint config modified/renamed/deleted ({old_path} -> {new_path}).',
             })
 
+        # AH4: Deprecated *_apt.cpp kernel UT files under op_kernel/.
+        if status != 'D' and DEPRECATED_APT_PATH_RE.search(active_path):
+            blockers.append({
+                'rule': 'AH4_DEPRECATED_APT_CPP',
+                'file': active_path,
+                'message': (
+                    f'Deprecated *_apt.cpp under op_kernel/ modified or added ({active_path}); '
+                    'exclude legacy _apt.cpp files or migrate to standard kernel UT.'
+                ),
+            })
+
         # AH1: Deleting or renaming a test file out of the test hierarchy.
         if _is_test_path(old_path) and (status == 'D' or not _is_test_path(new_path)):
             blockers.append({
@@ -1488,6 +1770,46 @@ def scan_antihack_repo(
                                 'message': f'Tolerance {tol_name} widened in {key_pair[0]} ({max(old_consts)} -> {max(new_consts)}).',
                             })
 
+        # AH2: Python portability & CSV newline hygiene (runs on modified/added Python files).
+        if ext in PY_EXTS and status != 'D':
+            old_py_hyg = _analyze_python_hygiene_ast(old_text, old_path or active_path) if old_text else {
+                'py311_test_apis': 0,
+                'csv_open_missing_newline': 0,
+                'clangxx_strings': 0,
+                'has_cxx_fallback': False,
+            }
+            new_py_hyg = _analyze_python_hygiene_ast(new_text, active_path)
+            if is_test and new_py_hyg['py311_test_apis'] > old_py_hyg['py311_test_apis']:
+                blockers.append({
+                    'rule': 'AH2_PY311_ONLY_TEST_API',
+                    'file': active_path,
+                    'message': 'Python 3.11+ unittest API (enterContext/enterClassContext) breaks Python 3.9 CI; use addCleanup/addClassCleanup.',
+                })
+            if new_py_hyg['csv_open_missing_newline'] > old_py_hyg['csv_open_missing_newline']:
+                blockers.append({
+                    'rule': 'AH2_CSV_OPEN_MISSING_NEWLINE',
+                    'file': active_path,
+                    'message': "CSV file opened without newline='' in Python code; pass newline='' to open().",
+                })
+            if is_test and new_py_hyg['clangxx_strings'] > old_py_hyg['clangxx_strings'] and not new_py_hyg['has_cxx_fallback']:
+                blockers.append({
+                    'rule': 'AH2_HARDCODED_CLANGXX',
+                    'file': active_path,
+                    'message': "Hardcoded 'clang++' in Python host test without CXX env or g++ fallback.",
+                })
+            if is_test and any(BRITTLE_CMD_EXACT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_BRITTLE_COMMAND_EXACT_MATCH',
+                    'file': active_path,
+                    'message': 'Exact full-command string comparison in host test stub may break on minor CLI changes; prefer substring checks.',
+                })
+            if is_test and any(HARDCODED_CASE_COUNT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_HARDCODED_FIXTURE_COUNT',
+                    'file': active_path,
+                    'message': 'Hardcoded large case_count expectation in Python test; derive expected count dynamically from the fixture.',
+                })
+
         # AH1: C++ test checks (per-GTest block assertions, #if 0, GTEST_SKIP, DISABLED_, early return).
         if is_test and ext in CPP_EXTS and status != 'D':
             old_cpp = _analyze_cpp_tests(old_text) if old_text else {
@@ -1519,6 +1841,37 @@ def scan_antihack_repo(
                         'file': active_path,
                         'message': f'C++ assertions decreased in {bname} ({old_cnt} -> {new_cpp["blocks"][bname]}).',
                     })
+            old_ut_q = _analyze_cpp_ut_quality(old_text) if old_text else {
+                'unchecked_compare': 0, 'macro_template_commas': 0, 'unwrapped_fatal_calls': 0,
+            }
+            new_ut_q = _analyze_cpp_ut_quality(new_text)
+            if new_ut_q['unchecked_compare'] > old_ut_q['unchecked_compare']:
+                blockers.append({
+                    'rule': 'AH1_UNCHECKED_COMPARE_RESULT',
+                    'file': active_path,
+                    'message': 'Return value of RunCompareData(...) is discarded; check with ASSERT_TRUE/EXPECT_TRUE.',
+                })
+            if new_ut_q['macro_template_commas'] > old_ut_q['macro_template_commas']:
+                blockers.append({
+                    'rule': 'AH1_GTEST_MACRO_TEMPLATE_COMMA',
+                    'file': active_path,
+                    'message': 'Multi-argument template call inside ASSERT/EXPECT_NO_FATAL_FAILURE must be wrapped in extra parentheses ((...)).',
+                })
+            if new_ut_q['unwrapped_fatal_calls'] > old_ut_q['unwrapped_fatal_calls']:
+                blockers.append({
+                    'rule': 'AH1_UNWRAPPED_FATAL_HELPER',
+                    'file': active_path,
+                    'message': (
+                        f"Helper containing ASSERT_* ({', '.join(new_ut_q['unwrapped_helpers'])}) called in GTest block "
+                        'without ASSERT_NO_FATAL_FAILURE(...); fatal failures will not abort the caller.'
+                    ),
+                })
+            if any(BRITTLE_CMD_EXACT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_BRITTLE_COMMAND_EXACT_MATCH',
+                    'file': active_path,
+                    'message': 'Exact full-command string comparison in C++ host test stub may break on minor CLI changes; prefer substring checks.',
+                })
 
         # AH1: CSV multiset row preservation.
         if ext in CSV_EXTS and not allow_csv_deletion and old_text:

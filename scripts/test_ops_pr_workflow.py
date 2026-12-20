@@ -839,6 +839,133 @@ class StaticDiffTests(RepoFixture):
         self.assertIn('PAH4_SYNC_MEMCPY_IN_BLAS', _rules(receipt['blockers']))
         self.assertFalse(receipt['submit_eligible'])
 
+    def test_deprecated_apt_python_portability_and_cpp_ut_guardrails(self):
+        bad_head = self.commit_files({
+            'norm/foo/tests/ut/op_kernel/test_foo_apt.cpp': CANN_CPP_LICENSE_HEADER + 'int f() { return 0; }\n',
+            'test/test_bad_host.py': (
+                CANN_LICENSE_HEADER
+                + '"""TODO: maybe support g++ or CXX later."""\n'
+                + 'import csv, subprocess, unittest\n'
+                + 'class T(unittest.TestCase):\n'
+                + '    @classmethod\n'
+                + '    def setUpClass(cls):\n'
+                + '        cls.enterClassContext(open("a"))\n'
+                + '    def test_x(self):\n'
+                + '        f = open("b.csv", encoding="utf-8-sig")\n'
+                + '        self.addCleanup(f.close)\n'
+                + '        rows = list(csv.DictReader(f))\n'
+                + '        subprocess.run(["clang++-15", "-std=c++17", "a.cpp"])\n'
+                + '        self.assertEqual(cmd, "cd ./x && python3 gen.py")\n'
+                + '        self.assertEqual(case_count, 1200)\n'
+            ),
+            'test/test_bad_ut.cpp': (
+                CANN_CPP_LICENSE_HEADER
+                + '#include "gtest/gtest.h"\n'
+                + 'static void FreeHelper(int n) { ASSERT_TRUE(n > 0); }\n'
+                + 'class S : public ::testing::Test {\n'
+                + 'protected:\n'
+                + '    template <typename A, typename B>\n'
+                + '    void RunOp(int n) { ASSERT_TRUE(n > 0); }\n'
+                + '};\n'
+                + 'TEST_F(S, Case1) {\n'
+                + '    FreeHelper(1);\n'
+                + '    this->RunOp<float, float>(1);\n'
+                + '    ::kernel_ut::RunCompareData<float>(a, b);\n'
+                + '}\n'
+                + 'TEST_F(S, Case2) {\n'
+                + '    ASSERT_NO_FATAL_FAILURE(this->RunOp<std::vector<float>, float>(1));\n'
+                + '}\n'
+            ),
+        })
+        res = self.scan(bad_head, 'C2')
+        blocker_rules = _rules(res['blockers'])
+        warning_rules = _rules(res['warnings'])
+        self.assertLessEqual({
+            'AH4_DEPRECATED_APT_CPP',
+            'AH2_PY311_ONLY_TEST_API',
+            'AH2_CSV_OPEN_MISSING_NEWLINE',
+            'AH2_HARDCODED_CLANGXX',
+            'AH1_UNCHECKED_COMPARE_RESULT',
+            'AH1_UNWRAPPED_FATAL_HELPER',
+            'AH1_GTEST_MACRO_TEMPLATE_COMMA',
+        }, blocker_rules)
+        self.assertLessEqual({'TEST_BRITTLE_COMMAND_EXACT_MATCH', 'TEST_HARDCODED_FIXTURE_COUNT'}, warning_rules)
+
+        # Reset back to base before testing valid clang-formatted C++ and shadowed/portable Python.
+        _git(self.repo, 'reset', '--hard', self.base)
+        good_head = self.commit_files({
+            'test/test_good_host.py': (
+                CANN_LICENSE_HEADER
+                + '"""Ensure host tests never hardcode clang++."""\n'
+                + 'import csv, os, shutil, subprocess, unittest\n'
+                + 'class T(unittest.TestCase):\n'
+                + '    def test_x(self):\n'
+                + '        cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++")\n'
+                + '        with open("log.txt", "w") as f:\n'
+                + '            with open("b.csv", encoding="utf-8-sig", newline="") as f:\n'
+                + '                rows = list(csv.DictReader(f))\n'
+                + '        subprocess.run([cxx, "-std=c++17", "a.cpp"])\n'
+                + '        self.assertGreater(case_count, 100)\n'
+            ),
+            'test/test_good_ut.cpp': (
+                CANN_CPP_LICENSE_HEADER
+                + 'template <typename A, typename B>\n'
+                + 'static void RunOp(int n, const std::vector<int>& dims = {16, 16}) { ASSERT_TRUE(n > 0); }\n'
+                + 'TEST_F(S, Case1) {\n'
+                + '    ASSERT_NO_FATAL_FAILURE(\n'
+                + '        (RunOp<float, float>(1)));\n'
+                + '    ASSERT_NO_FATAL_FAILURE({ (RunOp<float, float>(2)); });\n'
+                + '    RunOp<float, float>(3, {' + ', '.join(['1'] * 120) + '});\n'
+                + '    ASSERT_FALSE(::testing::Test::HasFatalFailure());\n'
+                + '    ASSERT_TRUE(\n'
+                + '        kernel_ut::RunCompareData(a, b));\n'
+                + '    bool ok =\n'
+                + '        RunCompareData(a, b);\n'
+                + '    EXPECT_TRUE(ok);\n'
+                + '}\n'
+            ),
+        })
+        good_res = self.scan(good_head, 'C2')
+        self.assertEqual(good_res['blockers'], [])
+        self.assertEqual(good_res['warnings'], [])
+
+        # Deleting a pre-existing deprecated _apt.cpp must be allowed (not blocked by AH4_DEPRECATED_APT_CPP).
+        _git(self.repo, 'reset', '--hard', self.base)
+        apt_path = 'norm/foo/tests/ut/op_kernel/test_foo_apt.cpp'
+        apt_base = self.commit_files({apt_path: CANN_CPP_LICENSE_HEADER + 'int f() { return 0; }\n'})
+        (self.repo / apt_path).unlink()
+        del_head = _record(self.repo, 'remove deprecated apt file')
+        del_res = scan_antihack_repo(self.repo, apt_base, del_head, category='C2')
+        self.assertNotIn('AH4_DEPRECATED_APT_CPP', _rules(del_res['blockers']))
+
+    def test_preflight_blocks_no_issue_placeholder_when_repo_requires_issue(self):
+        head = self.commit_files({'readme.md': 'Fix docs.\n'})
+        receipt = run_verification(self.repo, self.base, head, category='C8', mode='doc_only', verifier_key=KEY)
+        snap = _snapshot()
+        for placeholder in ('无。', '无关联Issue', 'None'):
+            blocked = self.preflight(
+                head, receipt, sync_snapshot=snap,
+                sections={'description': 'Fix docs.', 'issue': placeholder, 'testing': 'Doc check.', 'docs': 'Updated.'},
+            )
+            self.assertIn('MISSING_REQUIRED_ISSUE_LINK', _rules(blocked['blockers']))
+            self.assertFalse(blocked['submit_eligible'])
+        preview = self.preflight(
+            head, receipt, offline_preview=True,
+            sections={'description': 'Fix docs.', 'issue': 'None', 'testing': 'Doc check.', 'docs': 'Updated.'},
+        )
+        self.assertIn('MISSING_REQUIRED_ISSUE_LINK', {w.get('code') for w in preview['warnings']})
+        omitted = self.preflight(
+            head, receipt, sync_snapshot=snap,
+            sections={'description': 'Fix docs.', 'testing': 'Doc check.', 'docs': 'Updated.'},
+        )
+        self.assertTrue(omitted['submit_eligible'], omitted['blockers'])
+        linked = self.preflight(
+            head, receipt, sync_snapshot=snap, issue_number='13309',
+            sections={'description': 'Fix docs.', 'issue': '无。', 'testing': 'Doc check.', 'docs': 'Updated.'},
+        )
+        self.assertTrue(linked['submit_eligible'], linked['blockers'])
+        self.assertIn('Fixes #13309', linked['rendered_pr_body'])
+
 
 class StructuredVerificationTests(RepoFixture):
     def test_red_green_and_independent_receipt_replay(self):
