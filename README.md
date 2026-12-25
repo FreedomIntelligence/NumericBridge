@@ -94,15 +94,6 @@ python -m pip install -r requirements-dev.txt
 python -B -m scripts validate
 ```
 
-## Supported by
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/88c51c49cb5f1da694bfdfd76d88bb3adc4ca0b8/assets/readme-supporters-dark.png">
-  <img src="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/88c51c49cb5f1da694bfdfd76d88bb3adc4ca0b8/assets/readme-supporters-light.png" alt="Sun Yat-sen University, CUHK-Shenzhen, Shenzhen Loop Area Institute, China Merchants Lion Rock AI Lab, AutoKernel, Shenzhen Research Institute of Big Data and Huawei">
-</picture>
-
-[Sun Yat-sen University](https://www.sysu.edu.cn/) · [The Chinese University of Hong Kong, Shenzhen](https://www.cuhk.edu.cn/en) · [Shenzhen Loop Area Institute](https://www.slai.edu.cn/en) · [China Merchants Lion Rock AI Lab](https://lionrocklab.com/) · [AutoKernel](https://autokernel.cn/) · [Shenzhen Research Institute of Big Data](https://www.sribd.cn/en) · [Huawei](https://www.huawei.com/en/)
-
 ## Citation
 
 If you use NumericBridge in your research, please cite our [technical report (arXiv:2612.41334)](https://arxiv.org/abs/2612.41334).
@@ -121,3 +112,13 @@ If you use NumericBridge in your research, please cite our [technical report (ar
   url={https://arxiv.org/abs/2612.41334},
 }
 ```
+
+## Supported by
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/88c51c49cb5f1da694bfdfd76d88bb3adc4ca0b8/assets/readme-supporters-dark.png">
+  <img src="https://raw.githubusercontent.com/FreedomIntelligence/NumericBridge-site/88c51c49cb5f1da694bfdfd76d88bb3adc4ca0b8/assets/readme-supporters-light.png" alt="Sun Yat-sen University, CUHK-Shenzhen, Shenzhen Loop Area Institute, China Merchants Lion Rock AI Lab, AutoKernel, Shenzhen Research Institute of Big Data and Huawei">
+</picture>
+
+[Sun Yat-sen University](https://www.sysu.edu.cn/) · [The Chinese University of Hong Kong, Shenzhen](https://www.cuhk.edu.cn/en) · [Shenzhen Loop Area Institute](https://www.slai.edu.cn/en) · [China Merchants Lion Rock AI Lab](https://lionrocklab.com/) · [AutoKernel](https://autokernel.cn/) · [Shenzhen Research Institute of Big Data](https://www.sribd.cn/en) · [Huawei](https://www.huawei.com/en/)
+
