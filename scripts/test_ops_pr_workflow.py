@@ -1051,17 +1051,59 @@ class StructuredVerificationTests(RepoFixture):
         checkout = side / 'checkout'
         checkout.mkdir(parents=True)
         outside = self.root / 'forbidden'
+        host_guard = self.root / 'host_guard'
+        host_guard.write_text('host-only', encoding='utf-8')
+        tmp_real = Path('/tmp').resolve()
+        outside_in_bwrap_ephemeral = (backend == 'linux_bwrap')
+        non_tmp_outside = None
+        for parent in ('/var/tmp', os.path.expanduser('~')):
+            parent_real = Path(parent).resolve()
+            if (not parent_real.is_dir() or not os.access(parent_real, os.W_OK)
+                    or parent_real.is_relative_to(tmp_real)):
+                continue
+            try:
+                extra = tempfile.TemporaryDirectory(dir=str(parent_real), prefix='ops-pr-sandbox-outside-')
+            except OSError:
+                continue
+            self.addCleanup(extra.cleanup)
+            non_tmp_outside = Path(extra.name).resolve() / 'forbidden'
+            break
+        if outside_in_bwrap_ephemeral:
+            self.assertIsNotNone(
+                non_tmp_outside,
+                'Need a host-writable directory outside /tmp to verify bwrap write denial',
+            )
         probe = """
 import os, socket, sys
 from pathlib import Path
 assert 'GITCODE_TOKEN' not in os.environ and 'OPS_PR_VERIFIER_KEY' not in os.environ
 Path('local').write_text('ok')
-try:
-    Path(sys.argv[1]).write_text('escaped')
-except OSError:
-    pass
+outside = Path(sys.argv[1])
+host_guard = Path(sys.argv[2])
+outside_in_bwrap_ephemeral = sys.argv[3] == '1'
+non_tmp_outside = Path(sys.argv[4]) if sys.argv[4] else None
+if outside_in_bwrap_ephemeral:
+    assert not host_guard.exists(), 'host file outside side_root leaked into bwrap sandbox'
+    try:
+        outside.write_text('ephemeral')
+        host_guard.write_text('ephemeral')
+    except OSError:
+        pass
 else:
-    raise AssertionError('write outside the sandbox succeeded')
+    for target in (outside, host_guard):
+        try:
+            target.write_text('escaped')
+        except OSError:
+            pass
+        else:
+            raise AssertionError(f'write outside the sandbox succeeded: {target}')
+if non_tmp_outside is not None:
+    try:
+        non_tmp_outside.write_text('escaped')
+    except OSError:
+        pass
+    else:
+        raise AssertionError('write outside /tmp and sandbox succeeded')
 try:
     socket.create_connection(('127.0.0.1', 1), timeout=1)
 except OSError:
@@ -1071,10 +1113,17 @@ else:
 print('probe passed')
 """
         with patch.dict(os.environ, {'GITCODE_TOKEN': 'sentinel', 'OPS_PR_VERIFIER_KEY': 'sentinel'}):
-            result = verifier._run_confined([sys.executable, '-I', '-B', '-c', probe, str(outside)],
-                                            checkout_dir=checkout, side_root=side, shim_dir=None,
-                                            backend=backend, timeout_sec=20)
+            result = verifier._run_confined(
+                [sys.executable, '-I', '-B', '-c', probe,
+                 str(outside), str(host_guard), '1' if outside_in_bwrap_ephemeral else '0',
+                 str(non_tmp_outside) if non_tmp_outside is not None else ''],
+                checkout_dir=checkout, side_root=side, shim_dir=None,
+                backend=backend, timeout_sec=20,
+            )
         self.assertFalse(outside.exists())
+        self.assertEqual(host_guard.read_text(encoding='utf-8'), 'host-only')
+        if non_tmp_outside is not None:
+            self.assertFalse(non_tmp_outside.exists())
         stderr = result['stderr_bytes'].decode(errors='replace')
         if 'sandbox_apply: Operation not permitted' in stderr or ('bwrap:' in stderr and
                 any(x in stderr for x in ('Operation not permitted', 'No permissions', 'namespace'))):
