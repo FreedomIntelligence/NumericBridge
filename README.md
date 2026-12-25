@@ -5,10 +5,11 @@
 <h1 align="center">NumericBridge</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-009688.svg" alt="License: MIT"></a>
-  <a href="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml"><img src="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/Homepage-Community-2563EB.svg" alt="Project homepage: NumericBridge community"></a>
-  <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github" alt="GitHub stars"></a>
+  <a href="https://github.com/FreedomIntelligence/NumericBridge/releases"><img src="https://img.shields.io/badge/Status-Released-2E7D32?style=for-the-badge" height="24" alt="Status: Released"></a>
+  <a href="https://arxiv.org/abs/2612.41334"><img src="https://img.shields.io/badge/Technical_Report-arXiv%3A2612.41334-1F385C?style=for-the-badge&amp;logo=arxiv&amp;logoColor=white" height="24" alt="Technical Report: arXiv:2612.41334"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3F3F46?style=for-the-badge" height="24" alt="License: MIT"></a>
+  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/Homepage-Community-2563EB.svg?style=for-the-badge" height="24" alt="Project homepage: NumericBridge community"></a>
+  <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github&amp;style=for-the-badge" height="24" alt="GitHub stars"></a>
 </p>
 
 <p align="center"><strong>A framework and collaborative community for cross-stack precision alignment in inference, training, reinforcement learning, and diffusion</strong></p>
@@ -101,3 +102,22 @@ python -B -m scripts validate
 </picture>
 
 [Sun Yat-sen University](https://www.sysu.edu.cn/) · [The Chinese University of Hong Kong, Shenzhen](https://www.cuhk.edu.cn/en) · [Shenzhen Loop Area Institute](https://www.slai.edu.cn/en) · [China Merchants Lion Rock AI Lab](https://lionrocklab.com/) · [AutoKernel](https://autokernel.cn/) · [Shenzhen Research Institute of Big Data](https://www.sribd.cn/en) · [Huawei](https://www.huawei.com/en/)
+
+## Citation
+
+If you use NumericBridge in your research, please cite our [technical report (arXiv:2612.41334)](https://arxiv.org/abs/2612.41334).
+
+```bibtex
+@misc{xie2026numericbridgemitigatingnumericaldiscrepancies,
+  title={NumericBridge: Mitigating Numerical Discrepancies in Existing GPU and NPU Stacks at Scale},
+  author={Xinyuan Xie and Zheng Yu and Ruijie Zhang and
+          Yibo Feng and Peizheng Yuan and Yexing Zhang and
+          Xinfei Deng and Shuncai Wang and Liang Zhang and
+          Tian Ding and Xiang Li and Bingyi Jing and Benyou Wang},
+  year={2026},
+  eprint={2612.41334},
+  archivePrefix={arXiv},
+  primaryClass={cs.AI},
+  url={https://arxiv.org/abs/2612.41334},
+}
+```

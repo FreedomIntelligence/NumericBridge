@@ -5,10 +5,11 @@
 <h1 align="center">NumericBridge</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-009688.svg" alt="License: MIT"></a>
-  <a href="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml"><img src="https://github.com/FreedomIntelligence/NumericBridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 状态"></a>
-  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E4%B8%BB%E9%A1%B5-%E7%A4%BE%E5%8C%BA-2563EB.svg" alt="项目主页：NumericBridge 社区"></a>
-  <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github" alt="GitHub 星标数"></a>
+  <a href="https://github.com/FreedomIntelligence/NumericBridge/releases"><img src="https://img.shields.io/badge/Status-Released-2E7D32?style=for-the-badge" height="24" alt="状态：已发布"></a>
+  <a href="https://arxiv.org/abs/2612.41334"><img src="https://img.shields.io/badge/Technical_Report-arXiv%3A2612.41334-1F385C?style=for-the-badge&amp;logo=arxiv&amp;logoColor=white" height="24" alt="技术报告：arXiv:2612.41334"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3F3F46?style=for-the-badge" height="24" alt="License: MIT"></a>
+  <a href="https://numericbridge.com/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E4%B8%BB%E9%A1%B5-%E7%A4%BE%E5%8C%BA-2563EB.svg?style=for-the-badge" height="24" alt="项目主页：NumericBridge 社区"></a>
+  <a href="https://github.com/FreedomIntelligence/NumericBridge/stargazers"><img src="https://img.shields.io/github/stars/FreedomIntelligence/NumericBridge?logo=github&amp;style=for-the-badge" height="24" alt="GitHub 星标数"></a>
 </p>
 
 <p align="center"><strong>面向推理、训练、强化学习与扩散生成的跨栈精度对齐框架与协作社区</strong></p>
@@ -101,3 +102,22 @@ python -B -m scripts validate
 </picture>
 
 [中山大学](https://www.sysu.edu.cn/) · [香港中文大学（深圳）](https://www.cuhk.edu.cn/) · [深圳河套学院](https://www.slai.edu.cn/) · [招商局狮子山人工智能实验室](https://lionrocklab.com/) · [智子芯元（深圳）科技有限责任公司](https://autokernel.cn/) · [深圳市大数据研究院](https://www.sribd.cn/) · [华为](https://www.huawei.com/cn/)
+
+## 引用
+
+如果您的研究使用了 NumericBridge，请引用我们的[技术报告（arXiv:2612.41334）](https://arxiv.org/abs/2612.41334)。
+
+```bibtex
+@misc{xie2026numericbridgemitigatingnumericaldiscrepancies,
+  title={NumericBridge: Mitigating Numerical Discrepancies in Existing GPU and NPU Stacks at Scale},
+  author={Xinyuan Xie and Zheng Yu and Ruijie Zhang and
+          Yibo Feng and Peizheng Yuan and Yexing Zhang and
+          Xinfei Deng and Shuncai Wang and Liang Zhang and
+          Tian Ding and Xiang Li and Bingyi Jing and Benyou Wang},
+  year={2026},
+  eprint={2612.41334},
+  archivePrefix={arXiv},
+  primaryClass={cs.AI},
+  url={https://arxiv.org/abs/2612.41334},
+}
+```
