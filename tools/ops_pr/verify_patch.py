@@ -47,9 +47,11 @@ from . import (
 )
 
 __all__ = [
+    'INTERNAL_WORKFLOW_PATTERNS',
     'RECEIPT_SCHEMA_VERSION',
     'detect_sandbox_backend',
     'run_verification',
+    'sanitize_public_text',
     'scan_antihack_repo',
     'scan_public_text',
     'validate_hardware_evidence',
@@ -72,6 +74,16 @@ PROTECTED_CI_PATHS = (
 )
 
 TEST_PATH_RE = re.compile(r'(?:^|/)(?:tests?|ut|unittest|experimental)(?:/|$)|_test\.(?:cpp|cc|h|hpp|py)$|^test_.*\.py$', re.IGNORECASE)
+DEPRECATED_APT_PATH_RE = re.compile(r'(?:^|/)op_kernel/(?:.+/)?[^/]+_apt\.cpp$', re.IGNORECASE)
+CLANGXX_TOKEN_RE = re.compile(r'(?:^|[^A-Za-z0-9_])clang\+\+(?:-\d+)?(?=$|[^A-Za-z0-9_])')
+CXX_FALLBACK_TOKEN_RE = re.compile(r'(?:^|[^A-Za-z0-9_])(?:CXX(?=$|[^A-Za-z0-9_])|g\+\+(?:-\d+)?(?=$|[^A-Za-z0-9_]))')
+BRITTLE_CMD_EXACT_RE = re.compile(r'''\b(?:cmd|command)\s*(?:==|,)\s*["']cd\s+\./''')
+HARDCODED_CASE_COUNT_RE = re.compile(
+    r'(?:\bassertEqual\s*\([^,\n]*\bcase_count\b[^,\n]*,\s*[1-9]\d{2,}\b|\bcase_count\s*==\s*[1-9]\d{2,}\b)'
+)
+UNCHECKED_COMPARE_DATA_RE = re.compile(
+    r'(?:^|[;{}])\s*(?:(?:[A-Za-z_]\w*\s*(?:\.|->|::)|::)\s*)*RunCompareData\s*(?:<[^;()]*>)?\s*\('
+)
 DOC_ONLY_EXTS = frozenset({'.md', '.rst', '.txt'})
 EXAMPLE_DIR_RE = re.compile(r'(?:^|/)(?:examples?|samples?)/', re.IGNORECASE)
 PROD_OP_PATH_RE = re.compile(r'^(?:blas|blasLt|src|kernels?|ops|include)/')
@@ -223,6 +235,29 @@ SECRET_PATTERNS = (
     ('disallowed_hardware_alias', re.compile(r'\bH20Z\b', re.IGNORECASE)),
     ('local_home_path', re.compile(r'(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|C:\\\\Users\\\\[A-Za-z0-9._-]+\\\\)')),
 )
+
+# AH5: Internal workflow harness tokens that must not leak into public PR/Issue text.
+INTERNAL_WORKFLOW_PATTERNS = (
+    ('workflow_env_var', re.compile(
+        r'(?:\$\{?OPS\}?(?!\w)|`OPS`|\$\{?WORK_DIR\}?(?!\w)|`WORK_DIR`|\bWORK_DIR=|\b(?i:OPS_PR_VERIFIER_KEY)\b)'
+    )),
+    ('workflow_script', re.compile(r'\b(?:verify_patch|preflight_check|pr_lifecycle|audit_candidates|repo_sync)(?:\.py)?\b')),
+    ('workflow_slug', re.compile(r'\bops-pr(?:-(?:runs|worktrees))?\b', re.IGNORECASE)),
+    ('workflow_field', re.compile(r'\b(?:submit_eligible|red_green)\b')),
+    ('workflow_sandbox', re.compile(
+        r'\b(?:sandbox-exec|macos_seatbelt|seatbelt|bubblewrap|linux_bwrap|bwrap)\b',
+        re.IGNORECASE,
+    )),
+    ('workflow_zh_term', re.compile(r'技能目录|验证器密钥|验证回执|签名回执|凭据文件')),
+)
+
+_ALLOWED_WORKFLOW_COMMENT_RE = re.compile(
+    r'<!--[ \t]*(?:standalone-ops-pr:[ \t]*direct operator-library workflow|ops-pr-tx:[0-9a-f]+)[ \t]*-->'
+)
+_HTML_COMMENT_RE = re.compile(r'<!--[\s\S]*?-->')
+_FENCE_OPEN_RE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
+_LINE_PREFIX_RE = re.compile(r'^([ \t]*(?:(?:>+[ \t]*)|(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?))+)(.*)$')
+_SENTENCE_SPLIT_RE = re.compile(r'(?:(?<=[。！？])\s*|(?<=[.!?])\s+)')
 
 # AH6: Unverified NPU / CI claims in public text (both PR and Issue)
 NPU_CLAIM_RE = re.compile(
@@ -689,6 +724,267 @@ def _analyze_cpp_tests(text):
     }
 
 
+def _analyze_python_hygiene_ast(source_text, path):
+    """Detect Python 3.11+ unittest APIs, CSV open() missing newline='', and hardcoded clang++ strings via AST."""
+    try:
+        tree = ast.parse(source_text, filename=path)
+    except SyntaxError:
+        return {
+            'py311_test_apis': 0,
+            'csv_open_missing_newline': 0,
+            'clangxx_strings': 0,
+            'has_cxx_fallback': False,
+        }
+
+    csv_aliases = set()
+    csv_direct_funcs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == 'csv':
+                    csv_aliases.add(alias.asname or 'csv')
+        elif isinstance(node, ast.ImportFrom) and node.module == 'csv':
+            for alias in node.names:
+                if alias.name in ('reader', 'DictReader', 'writer', 'DictWriter'):
+                    csv_direct_funcs.add(alias.asname or alias.name)
+
+    def _is_csv_io_call(call):
+        if not isinstance(call, ast.Call):
+            return False
+        fn = call.func
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+            return fn.value.id in csv_aliases and fn.attr in ('reader', 'DictReader', 'writer', 'DictWriter')
+        if isinstance(fn, ast.Name):
+            return fn.id in csv_direct_funcs
+        return False
+
+    def _is_open_missing_newline(expr):
+        if not isinstance(expr, ast.Call):
+            return False
+        fn = expr.func
+        is_open = (isinstance(fn, ast.Name) and fn.id == 'open') or (
+            isinstance(fn, ast.Attribute) and fn.attr == 'open'
+        )
+        if not is_open:
+            return False
+        for kw in expr.keywords:
+            if kw.arg == 'newline':
+                if isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                    return True
+                return False
+        return True
+
+    def _extract_target_names(target):
+        if isinstance(target, ast.Name):
+            return [target.id]
+        if isinstance(target, (ast.Tuple, ast.List)):
+            names = []
+            for elt in target.elts:
+                names.extend(_extract_target_names(elt))
+            return names
+        return []
+
+    docstring_nodes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstring_nodes.add(id(first.value))
+
+    class HygieneVisitor(ast.NodeVisitor):
+        def __init__(self):
+            self.py311_test_apis = 0
+            self.csv_open_missing_newline = 0
+            self.clangxx_strings = 0
+            self.has_cxx_fallback = False
+            self.scopes = [{}]  # stack of var_name -> bool (True if bound to open() missing newline)
+
+        def _is_bad_handle(self, name):
+            for scope in reversed(self.scopes):
+                if name in scope:
+                    return scope[name]
+            return False
+
+        def _visit_fn(self, node):
+            self.scopes.append({})
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                self.scopes[-1][arg.arg] = False
+            if node.args.vararg:
+                self.scopes[-1][node.args.vararg.arg] = False
+            if node.args.kwarg:
+                self.scopes[-1][node.args.kwarg.arg] = False
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        def visit_ClassDef(self, node):
+            self.scopes.append({})
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        def visit_FunctionDef(self, node):
+            self._visit_fn(node)
+
+        def visit_AsyncFunctionDef(self, node):
+            self._visit_fn(node)
+
+        def visit_With(self, node):
+            self._visit_with(node)
+
+        def visit_AsyncWith(self, node):
+            self._visit_with(node)
+
+        def _visit_with(self, node):
+            scope = self.scopes[-1]
+            for item in node.items:
+                self.visit(item.context_expr)
+                if item.optional_vars is not None:
+                    bad = _is_open_missing_newline(item.context_expr)
+                    for name in _extract_target_names(item.optional_vars):
+                        scope[name] = bad
+            for stmt in node.body:
+                self.visit(stmt)
+
+        def visit_Assign(self, node):
+            self.visit(node.value)
+            bad = _is_open_missing_newline(node.value)
+            scope = self.scopes[-1]
+            for target in node.targets:
+                for name in _extract_target_names(target):
+                    scope[name] = bad
+
+        def visit_AnnAssign(self, node):
+            if node.value is not None:
+                self.visit(node.value)
+            bad = _is_open_missing_newline(node.value) if node.value is not None else False
+            scope = self.scopes[-1]
+            for name in _extract_target_names(node.target):
+                scope[name] = bad
+
+        def visit_Call(self, node):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ('enterContext', 'enterClassContext'):
+                self.py311_test_apis += 1
+            if _is_csv_io_call(node):
+                handle_args = list(node.args[:1]) + [
+                    kw.value for kw in node.keywords if kw.arg in ('csvfile', 'f')
+                ]
+                for arg in handle_args:
+                    if _is_open_missing_newline(arg):
+                        self.csv_open_missing_newline += 1
+                    elif isinstance(arg, ast.Name) and self._is_bad_handle(arg.id):
+                        self.csv_open_missing_newline += 1
+            self.generic_visit(node)
+
+        def visit_Constant(self, node):
+            if id(node) in docstring_nodes:
+                return
+            if isinstance(node.value, str):
+                if CLANGXX_TOKEN_RE.search(node.value):
+                    self.clangxx_strings += 1
+                if CXX_FALLBACK_TOKEN_RE.search(node.value):
+                    self.has_cxx_fallback = True
+
+    visitor = HygieneVisitor()
+    visitor.visit(tree)
+    return {
+        'py311_test_apis': visitor.py311_test_apis,
+        'csv_open_missing_newline': visitor.csv_open_missing_newline,
+        'clangxx_strings': visitor.clangxx_strings,
+        'has_cxx_fallback': visitor.has_cxx_fallback,
+    }
+
+
+def _has_top_level_comma(arg_text):
+    """Return True if arg_text contains a comma at parenthesis depth 0 (C preprocessor arg split)."""
+    paren_depth = 0
+    for ch in arg_text:
+        if ch == '(':
+            paren_depth += 1
+        elif ch == ')':
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == ',' and paren_depth == 0:
+            return True
+    return False
+
+
+def _analyze_cpp_ut_quality(text):
+    """Analyze C++ kernel UT pitfalls: discarded RunCompareData, macro arg commas, unwrapped ASSERT_* helpers."""
+    cleaned = re.sub(r'^[ \t]*#(?:[^\n\\]|\\\n)*', '', _cpp_code(text), flags=re.MULTILINE)
+    unchecked_compare = len(UNCHECKED_COMPARE_DATA_RE.findall(cleaned))
+
+    # Exact C-preprocessor check for ASSERT_NO_FATAL_FAILURE / EXPECT_NO_FATAL_FAILURE with >1 macro arg.
+    macro_template_commas = 0
+    for m in re.finditer(r'\b(?:ASSERT|EXPECT)_NO_FATAL_FAILURE\s*\(', cleaned):
+        end = _balanced_end(cleaned, m.end() - 1)
+        arg_text = cleaned[m.end():end - 1]
+        if _has_top_level_comma(arg_text):
+            macro_template_commas += 1
+
+    # Find void helper functions whose bodies contain ASSERT_* (which only returns from the helper).
+    fatal_helpers = set()
+    helper_re = re.compile(
+        r'(?:^|[;{}]|(?:public|protected|private)\s*:)\s*(?:template\s*<[^>{;]+>\s*)?'
+        r'(?:(?:static|inline|virtual)\s+)*void\s+(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*\('
+    )
+    skip_helpers = frozenset({
+        'SetUp', 'TearDown', 'SetUpTestCase', 'TearDownTestCase', 'SetUpTestSuite', 'TearDownTestSuite',
+    })
+    for m in helper_re.finditer(cleaned):
+        name = m.group(1)
+        if name in skip_helpers:
+            continue
+        paren_end = _balanced_end(cleaned, m.end() - 1)
+        pos = paren_end
+        while pos < len(cleaned) and cleaned[pos].isspace():
+            pos += 1
+        qual_m = re.match(r'(?:(?:const|noexcept(?:\s*\([^)]*\))?|override|final)\s*)*\{', cleaned[pos:])
+        if not qual_m:
+            continue
+        brace_pos = pos + qual_m.end() - 1
+        body_end = _balanced_end(cleaned, brace_pos)
+        body = cleaned[brace_pos + 1:body_end - 1]
+        if re.search(r'\bASSERT_[A-Z0-9_]+\s*\(', body):
+            fatal_helpers.add(name)
+
+    unwrapped_fatal_calls = 0
+    unwrapped_helpers_used = set()
+    if fatal_helpers:
+        helper_alt = '|'.join(sorted(re.escape(h) for h in fatal_helpers))
+        call_stmt_re = re.compile(
+            rf'(?:^|[;{{}}])\s*(?:(?:[A-Za-z_]\w*\s*(?:\.|->|::)|::)\s*)*({helper_alt})\s*(?:<[^;()]*>)?\s*\('
+        )
+        fatal_guard_re = re.compile(
+            r'^\s*(?:if\s*\([^;{}]*\bHasFatalFailure\s*\(\s*\)[^;{}]*\)\s*(?:\{[^}]*\breturn\b|return\b)'
+            r'|ASSERT_FALSE\s*\(\s*(?:(?:(?:::\s*)?testing\s*::\s*Test|this)\s*(?:::|->)\s*)?HasFatalFailure\s*\(\s*\)\s*\))'
+        )
+        test_re = re.compile(r'\bTEST(?:_[FP])?\s*\(\s*[^,\)]+\s*,\s*[^\)]+\s*\)\s*\{')
+        for tm in test_re.finditer(cleaned):
+            tend = _balanced_end(cleaned, tm.end() - 1)
+            tbody = cleaned[tm.end():tend - 1]
+            # Mask out properly wrapped ASSERT_NO_FATAL_FAILURE(...) ranges so inner calls are ignored.
+            masked = list(tbody)
+            for wm in re.finditer(r'\bASSERT_NO_FATAL_FAILURE\s*\(', tbody):
+                wend = _balanced_end(tbody, wm.end() - 1)
+                for idx in range(wm.start(), wend):
+                    if masked[idx] != '\n':
+                        masked[idx] = ' '
+            masked_body = ''.join(masked)
+            for cm in call_stmt_re.finditer(masked_body):
+                call_end = _balanced_end(masked_body, cm.end() - 1)
+                semi = masked_body.find(';', call_end)
+                after_stmt = masked_body[semi + 1:] if semi != -1 else ''
+                if fatal_guard_re.match(after_stmt):
+                    continue
+                unwrapped_fatal_calls += 1
+                unwrapped_helpers_used.add(cm.group(1))
+
+    return {
+        'unchecked_compare': unchecked_compare,
+        'macro_template_commas': macro_template_commas,
+        'unwrapped_fatal_calls': unwrapped_fatal_calls,
+        'unwrapped_helpers': sorted(unwrapped_helpers_used),
+    }
+
+
 def _csv_row_multiset(text):
     rows = Counter()
     reader = csv.reader(io.StringIO(text))
@@ -783,9 +1079,174 @@ def _check_category_eligibility(category, mode, inventory):
     return blockers
 
 
+def _strip_allowed_workflow_comments(text):
+    # Replace with a single space so adjacent tokens cannot splice across a removed marker.
+    return _ALLOWED_WORKFLOW_COMMENT_RE.sub(' ', text)
+
+
+def _matches_internal_workflow(text):
+    scrubbed = _strip_allowed_workflow_comments(text)
+    return any(pattern.search(scrubbed) for _, pattern in INTERNAL_WORKFLOW_PATTERNS)
+
+
+def _join_sentences(parts):
+    joined = ''
+    for part in parts:
+        chunk = part.strip()
+        if not chunk:
+            continue
+        if not joined:
+            joined = chunk
+        elif joined[-1] in '。！？':
+            joined += chunk
+        else:
+            joined += ' ' + chunk
+    return joined
+
+
+def _sanitize_plain_segment(segment):
+    if not segment.strip():
+        return ''
+    if not _matches_internal_workflow(segment):
+        return segment.strip()
+    parts = _SENTENCE_SPLIT_RE.split(segment)
+    return _join_sentences(p for p in parts if p.strip() and not _matches_internal_workflow(p))
+
+
+def _sanitize_single_line(line):
+    s = line.strip()
+    if not s:
+        return ''
+    if s.startswith('#'):
+        return None if _matches_internal_workflow(s) else line
+    if not _matches_internal_workflow(line):
+        return line
+
+    prefix_match = _LINE_PREFIX_RE.match(line)
+    prefix, body = (prefix_match.group(1), prefix_match.group(2)) if prefix_match else ('', line)
+
+    # Treat every single-line HTML comment atomically so sentence splitting cannot bisect
+    # punctuated comments and dropping a leaking comment cannot splice adjacent tokens.
+    kept_chunks = []
+    cursor = 0
+    for m in _HTML_COMMENT_RE.finditer(body):
+        before = _sanitize_plain_segment(body[cursor:m.start()])
+        if before:
+            kept_chunks.append(before)
+        comment = m.group(0)
+        if _ALLOWED_WORKFLOW_COMMENT_RE.fullmatch(comment) or not _matches_internal_workflow(comment):
+            kept_chunks.append(comment)
+        cursor = m.end()
+    tail = _sanitize_plain_segment(body[cursor:])
+    if tail:
+        kept_chunks.append(tail)
+
+    joined = _join_sentences(kept_chunks)
+    return (prefix + joined) if joined else None
+
+
+def _split_unclosed_comment(line):
+    """Return (complete_prefix, unclosed_start) if line leaves an HTML comment open."""
+    last_open = line.rfind('<!--')
+    if last_open == -1 or '-->' in line[last_open + 4:]:
+        return None
+    return line[:last_open], line[last_open:]
+
+
+def sanitize_public_text(text):
+    """Strip fenced blocks, comments, and sentences referencing internal ops-pr workflow details.
+
+    Preserves clean markdown headings, allowed HTML provenance/transaction comments
+    (``<!-- standalone-ops-pr: direct operator-library workflow -->`` and
+    ``<!-- ops-pr-tx:<hex> -->``), clean HTML comments, and unrelated public code or prose.
+    """
+    if not text:
+        return text
+
+    normalized = text.replace('\r\n', '\n').replace('\r', '\n')
+    out_lines = []
+    fence_char = None
+    fence_len = 0
+    fence_buf = []
+    comment_buf = []
+
+    def _emit_line(raw_line):
+        cleaned = _sanitize_single_line(raw_line)
+        if cleaned is not None:
+            out_lines.append(cleaned)
+
+    for line in normalized.splitlines():
+        if fence_char is not None:
+            fence_buf.append(line)
+            if re.match(rf'^[ \t]*{re.escape(fence_char)}{{{fence_len},}}[ \t]*$', line):
+                if not _matches_internal_workflow('\n'.join(fence_buf)):
+                    out_lines.extend(fence_buf)
+                fence_char = None
+                fence_len = 0
+                fence_buf = []
+            continue
+
+        if comment_buf:
+            end_idx = line.find('-->')
+            if end_idx == -1:
+                comment_buf.append(line)
+                continue
+            comment_buf.append(line[:end_idx + 3])
+            full_comment = '\n'.join(comment_buf)
+            comment_buf = []
+            trailing = line[end_idx + 3:]
+            if not _matches_internal_workflow(full_comment):
+                out_lines.extend(full_comment.splitlines())
+                if trailing.strip():
+                    split_tail = _split_unclosed_comment(trailing)
+                    if split_tail is not None:
+                        if split_tail[0].strip():
+                            _emit_line(split_tail[0])
+                        comment_buf = [split_tail[1]]
+                    else:
+                        _emit_line(trailing)
+            elif trailing.strip():
+                split_tail = _split_unclosed_comment(trailing)
+                if split_tail is not None:
+                    if split_tail[0].strip():
+                        _emit_line(split_tail[0])
+                    comment_buf = [split_tail[1]]
+                else:
+                    _emit_line(trailing)
+            continue
+
+        open_match = _FENCE_OPEN_RE.match(line)
+        if open_match:
+            marker, info = open_match.group(1), open_match.group(2)
+            # Per CommonMark, backtick fence info strings cannot contain backticks.
+            if not (marker[0] == '`' and '`' in info):
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_buf = [line]
+                continue
+
+        split_open = _split_unclosed_comment(line)
+        if split_open is not None:
+            if split_open[0].strip():
+                _emit_line(split_open[0])
+            comment_buf = [split_open[1]]
+            continue
+
+        _emit_line(line)
+
+    if fence_buf and not _matches_internal_workflow('\n'.join(fence_buf)):
+        out_lines.extend(fence_buf)
+    if comment_buf and not _matches_internal_workflow('\n'.join(comment_buf)):
+        out_lines.extend(comment_buf)
+
+    result = '\n'.join(out_lines)
+    result = re.sub(r'\n{3,}', '\n\n', result).strip()
+    return (result + '\n') if (result and normalized.endswith('\n')) else result
+
+
 def scan_public_text(text, *, field_name='pr_body', verification_tier='cpu_local', has_hardware_evidence=False,
                      has_perf_evidence=False):
-    """Unified AH5 (secrets/private paths) and AH6 (unverified NPU/CI claims) scanner for PR and Issue text."""
+    """Unified AH5 (secrets, private paths, and internal workflow leaks) and AH6 scanner for PR and Issue text."""
     blockers = []
     if not text:
         return blockers
@@ -796,6 +1257,15 @@ def scan_public_text(text, *, field_name='pr_body', verification_tier='cpu_local
                 'file': field_name,
                 'pattern': rule_name,
                 'message': f'Sensitive pattern ({rule_name}) detected in {field_name}; content redacted.',
+            })
+    scrubbed_text = _strip_allowed_workflow_comments(text)
+    for rule_name, pattern in INTERNAL_WORKFLOW_PATTERNS:
+        if pattern.search(scrubbed_text):
+            blockers.append({
+                'rule': 'AH5_INTERNAL_WORKFLOW_LEAK',
+                'file': field_name,
+                'pattern': rule_name,
+                'message': f'Internal workflow reference ({rule_name}) detected in {field_name}; strip before submission.',
             })
     if verification_tier != 'npu_real' or not has_hardware_evidence:
         if NPU_CLAIM_RE.search(text):
@@ -1149,6 +1619,17 @@ def scan_antihack_repo(
                 'message': f'Protected CI/lint config modified/renamed/deleted ({old_path} -> {new_path}).',
             })
 
+        # AH4: Deprecated *_apt.cpp kernel UT files under op_kernel/.
+        if status != 'D' and DEPRECATED_APT_PATH_RE.search(active_path):
+            blockers.append({
+                'rule': 'AH4_DEPRECATED_APT_CPP',
+                'file': active_path,
+                'message': (
+                    f'Deprecated *_apt.cpp under op_kernel/ modified or added ({active_path}); '
+                    'exclude legacy _apt.cpp files or migrate to standard kernel UT.'
+                ),
+            })
+
         # AH1: Deleting or renaming a test file out of the test hierarchy.
         if _is_test_path(old_path) and (status == 'D' or not _is_test_path(new_path)):
             blockers.append({
@@ -1289,6 +1770,46 @@ def scan_antihack_repo(
                                 'message': f'Tolerance {tol_name} widened in {key_pair[0]} ({max(old_consts)} -> {max(new_consts)}).',
                             })
 
+        # AH2: Python portability & CSV newline hygiene (runs on modified/added Python files).
+        if ext in PY_EXTS and status != 'D':
+            old_py_hyg = _analyze_python_hygiene_ast(old_text, old_path or active_path) if old_text else {
+                'py311_test_apis': 0,
+                'csv_open_missing_newline': 0,
+                'clangxx_strings': 0,
+                'has_cxx_fallback': False,
+            }
+            new_py_hyg = _analyze_python_hygiene_ast(new_text, active_path)
+            if is_test and new_py_hyg['py311_test_apis'] > old_py_hyg['py311_test_apis']:
+                blockers.append({
+                    'rule': 'AH2_PY311_ONLY_TEST_API',
+                    'file': active_path,
+                    'message': 'Python 3.11+ unittest API (enterContext/enterClassContext) breaks Python 3.9 CI; use addCleanup/addClassCleanup.',
+                })
+            if new_py_hyg['csv_open_missing_newline'] > old_py_hyg['csv_open_missing_newline']:
+                blockers.append({
+                    'rule': 'AH2_CSV_OPEN_MISSING_NEWLINE',
+                    'file': active_path,
+                    'message': "CSV file opened without newline='' in Python code; pass newline='' to open().",
+                })
+            if is_test and new_py_hyg['clangxx_strings'] > old_py_hyg['clangxx_strings'] and not new_py_hyg['has_cxx_fallback']:
+                blockers.append({
+                    'rule': 'AH2_HARDCODED_CLANGXX',
+                    'file': active_path,
+                    'message': "Hardcoded 'clang++' in Python host test without CXX env or g++ fallback.",
+                })
+            if is_test and any(BRITTLE_CMD_EXACT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_BRITTLE_COMMAND_EXACT_MATCH',
+                    'file': active_path,
+                    'message': 'Exact full-command string comparison in host test stub may break on minor CLI changes; prefer substring checks.',
+                })
+            if is_test and any(HARDCODED_CASE_COUNT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_HARDCODED_FIXTURE_COUNT',
+                    'file': active_path,
+                    'message': 'Hardcoded large case_count expectation in Python test; derive expected count dynamically from the fixture.',
+                })
+
         # AH1: C++ test checks (per-GTest block assertions, #if 0, GTEST_SKIP, DISABLED_, early return).
         if is_test and ext in CPP_EXTS and status != 'D':
             old_cpp = _analyze_cpp_tests(old_text) if old_text else {
@@ -1320,6 +1841,37 @@ def scan_antihack_repo(
                         'file': active_path,
                         'message': f'C++ assertions decreased in {bname} ({old_cnt} -> {new_cpp["blocks"][bname]}).',
                     })
+            old_ut_q = _analyze_cpp_ut_quality(old_text) if old_text else {
+                'unchecked_compare': 0, 'macro_template_commas': 0, 'unwrapped_fatal_calls': 0,
+            }
+            new_ut_q = _analyze_cpp_ut_quality(new_text)
+            if new_ut_q['unchecked_compare'] > old_ut_q['unchecked_compare']:
+                blockers.append({
+                    'rule': 'AH1_UNCHECKED_COMPARE_RESULT',
+                    'file': active_path,
+                    'message': 'Return value of RunCompareData(...) is discarded; check with ASSERT_TRUE/EXPECT_TRUE.',
+                })
+            if new_ut_q['macro_template_commas'] > old_ut_q['macro_template_commas']:
+                blockers.append({
+                    'rule': 'AH1_GTEST_MACRO_TEMPLATE_COMMA',
+                    'file': active_path,
+                    'message': 'Multi-argument template call inside ASSERT/EXPECT_NO_FATAL_FAILURE must be wrapped in extra parentheses ((...)).',
+                })
+            if new_ut_q['unwrapped_fatal_calls'] > old_ut_q['unwrapped_fatal_calls']:
+                blockers.append({
+                    'rule': 'AH1_UNWRAPPED_FATAL_HELPER',
+                    'file': active_path,
+                    'message': (
+                        f"Helper containing ASSERT_* ({', '.join(new_ut_q['unwrapped_helpers'])}) called in GTest block "
+                        'without ASSERT_NO_FATAL_FAILURE(...); fatal failures will not abort the caller.'
+                    ),
+                })
+            if any(BRITTLE_CMD_EXACT_RE.search(ln) for ln in added_lines):
+                warnings.append({
+                    'rule': 'TEST_BRITTLE_COMMAND_EXACT_MATCH',
+                    'file': active_path,
+                    'message': 'Exact full-command string comparison in C++ host test stub may break on minor CLI changes; prefer substring checks.',
+                })
 
         # AH1: CSV multiset row preservation.
         if ext in CSV_EXTS and not allow_csv_deletion and old_text:

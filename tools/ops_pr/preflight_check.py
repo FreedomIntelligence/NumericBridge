@@ -11,7 +11,11 @@ import shutil
 import subprocess
 import tempfile
 
-from tools.pr_draft import inspect_repo as inspect_pr_templates
+from tools.pr_draft import (
+    _normalize_attribution,
+    inspect_repo as inspect_pr_templates,
+    render_pr_footer,
+)
 
 from . import (
     CATEGORIES,
@@ -81,6 +85,10 @@ HEADING_ALIASES = {
     '文档更新': ('docs', 'documentation', '文档更新', '文档'),
     '类型标签': ('type_label', 'label', 'category_label', '类型标签'),
 }
+NO_ISSUE_PLACEHOLDER_RE = re.compile(
+    r'^(?:无(?:关联的?\s*issue)?|暂无(?:关联的?\s*issue)?|没有(?:关联的?\s*issue)?|no\s+issue|none|n/?a|null|tbd|[-—–.]+)\s*[。.]*$',
+    re.IGNORECASE,
+)
 
 
 def _extract_section_value(sections, heading, *, category, issue_number):
@@ -111,6 +119,8 @@ def render_pr_body(
     template_headings=None,
     template_raw_text=None,
     provenance_note=None,
+    include_footer=True,
+    attribution=None,
 ):
     """Render PR body strictly matching the target repository's official template headings."""
     sections = dict(sections or {})
@@ -139,6 +149,17 @@ def render_pr_body(
             missing_checks = [cl for cl in checklist_lines if cl[6:].strip() not in joined]
             if missing_checks:
                 parts.append('## Checklist\n' + '\n'.join(missing_checks))
+
+    if include_footer:
+        normalized_attr = _normalize_attribution(attribution)
+        footer = render_pr_footer(normalized_attr, escape_markdown=True)
+        footer_line = footer.splitlines()[-1]
+        rendered_so_far = '\n\n'.join(parts)
+        if (
+            footer_line not in rendered_so_far
+            and 'Diagnosed and verified with [NumericBridge](' not in rendered_so_far
+        ):
+            parts.append(footer)
 
     if provenance_note:
         parts.append(f'<!-- {provenance_note} -->')
@@ -403,6 +424,22 @@ def run_preflight(
             warnings.append({'code': 'CLA_NOT_CONFIRMED', 'message': 'Repository requires CLA; pass --cla-confirmed before submission.'})
         else:
             blockers.append({'code': 'CLA_NOT_CONFIRMED', 'message': 'Repository requires CLA (cann-cla/yes); confirm with --cla-confirmed.'})
+
+    if repo_info.get('requires_issue_link') and not issue_number:
+        explicit_issue_val = ''
+        for key in ('关联的Issue', *HEADING_ALIASES['关联的Issue']):
+            if isinstance(sections.get(key), str) and sections[key].strip():
+                explicit_issue_val = sections[key].strip()
+                break
+        if explicit_issue_val and NO_ISSUE_PLACEHOLDER_RE.match(explicit_issue_val):
+            msg = (
+                'Repository requires a linked Issue; replace placeholder '
+                f'{explicit_issue_val!r} with a real --issue-number or omit it so submission creates a tracking Issue.'
+            )
+            if offline_preview:
+                warnings.append({'code': 'MISSING_REQUIRED_ISSUE_LINK', 'message': msg})
+            else:
+                blockers.append({'code': 'MISSING_REQUIRED_ISSUE_LINK', 'message': msg})
 
     rendered_pr_body, missing_headings = render_pr_body(
         sections,
