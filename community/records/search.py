@@ -41,7 +41,7 @@ LIBRARIES = {
     'MindSpeed-RL': ['mindspeed-rl', 'mindspeed_rl', 'Ascend/MindSpeed-RL'],
     'Triton': ['triton', 'triton-lang/triton'], 'triton-ascend': ['triton_ascend', 'triton-lang/triton-ascend'],
     'sgl-kernel-npu': ['sgl_kernel_npu', 'sgl-project/sgl-kernel-npu'],
-    'FlagGems': ['flaggems', 'flag_gems', 'flagos-ai/FlagGems'],
+    'FlagGems': ['flaggems', 'flag_gems', 'flag-gems', 'flagos-ai/FlagGems'],
     'ROLL': ['roll', 'alibaba/roll'], 'Slime': ['slime'],
     'ms-swift': ['ms_swift', 'ms-swift'], 'LLaMA-Factory': ['llamafactory', 'llama-factory', 'llama_factory'],
     'verl': ['verl', 'VeRL'], 'OpenRLHF': ['openrlhf'], 'SGLang': ['sglang'],
@@ -253,7 +253,7 @@ def compile_index(catalog):
         return dict(id=identity, title=localized(content, 'title', default=details['title']),
                     summary=localized(content, 'summary'), content=content,
                     **{key: deepcopy(details[key]) for key in
-                       ('classification', 'solution_type', 'target', 'evidence_level', 'decision', 'upstream', 'taxonomy')
+                       ('classification', 'solution_type', 'target', 'evidence_level', 'decision', 'upstream')
                        if key in details},
                     source=deepcopy(row['source']), evidence=deepcopy(row['record']['evidence']))
     for entry in rows.values():

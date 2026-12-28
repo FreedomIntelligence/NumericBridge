@@ -461,6 +461,133 @@ class CrossHwTaxonomyTest(unittest.TestCase):
         res_kw_only = search(idx, dict(query='rare_op_xyz'), defect_limit=10, include_upstream_lineage=True)
         self.assertEqual(res_kw_only['known_defects'], [])
 
+    def test_hardware_family_ambiguity_and_unaliased_upstream_variants(self):
+        from tools.community_search import _extract_taxonomy, _hardware_family, _upstream_lib_keys
+        idx = _fake_index()
+        # Multi-family strings and CPU+offload strings must return None rather than collapsing by rule order
+        self.assertIsNone(_hardware_family('Ascend 910C vs NVIDIA H200', idx))
+        self.assertIsNone(_hardware_family('CPU with GPU offload', idx))
+        self.assertEqual(_hardware_family('CPU', idx), 'cpu')
+        self.assertEqual(_hardware_family('Ascend 910C', idx), 'npu')
+
+        # Unaliased hyphen/underscore/space variants on upstream targets still match
+        up_keys = _upstream_lib_keys('mindspeed_llm', idx)
+        self.assertIn('megatron-core', up_keys)
+        self.assertIn('megatron_core', up_keys)
+        self.assertIn('megatron_lm', up_keys)
+
+        # Split-annotation taxonomy: partial issue taxonomy + linked RC6 solution must still block negative transfer
+        merged_tax = _extract_taxonomy(
+            dict(taxonomy=dict(error_propagation='EP2_SILENT_LOGIT_OUTPUT')),
+            [dict(taxonomy=dict(root_cause='rc6_backend_hw_adapt', hw_divergence_specific=True))],
+        )
+        self.assertEqual(merged_tax['error_propagation'], 'EP2_SILENT_LOGIT_OUTPUT')
+        self.assertEqual(merged_tax['root_cause'], 'rc6_backend_hw_adapt')
+        self.assertTrue(merged_tax['hw_divergence_specific'])
+
+    def test_compile_index_roundtrips_submission_evidence_taxonomy(self):
+        from hashlib import sha256
+        import json
+        from community.records.catalog import Catalog
+        from community.records.search import compile_index
+
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td) / 'site'
+            (site / 'data').mkdir(parents=True)
+            (site / 'evidence' / 'submissions').mkdir(parents=True)
+
+            fixture_bytes = b'{"mismatches": 1}'
+            (site / 'evidence' / 'fixture.json').write_bytes(fixture_bytes)
+            fixture_ev = dict(file='evidence/fixture.json', sha256=sha256(fixture_bytes).hexdigest())
+
+            issue_sub = json.dumps(dict(
+                trigger='chunked prefill',
+                observed='logit divergence',
+                expected='matching logits',
+                taxonomy=dict(root_cause='RC1_SEMANTICS_STATE', error_propagation='EP2_SILENT_LOGIT_OUTPUT'),
+            )).encode('utf-8')
+            (site / 'evidence' / 'submissions' / 'iss-1.json').write_bytes(issue_sub)
+            issue_ev = dict(file='evidence/submissions/iss-1.json', sha256=sha256(issue_sub).hexdigest())
+
+            sol_sub = json.dumps(dict(
+                change='Fix causal mask offset',
+                taxonomy=dict(intervention='INT1_BUG_FIX', hw_divergence_specific=False),
+            )).encode('utf-8')
+            (site / 'evidence' / 'submissions' / 'sol-1.json').write_bytes(sol_sub)
+            sol_ev = dict(file='evidence/submissions/sol-1.json', sha256=sha256(sol_sub).hexdigest())
+
+            date = '2026-06-01'
+            repair = dict(
+                id='rep-tax-1', date=date, title='vLLM mask fix', task='inference',
+                status='completed',
+                model=dict(name='Qwen/Qwen3-8B', revision='v1'),
+                environment=dict(hardware='NVIDIA H200', settings={},
+                                 libraries=[dict(name='vLLM', version='0.8.5')],
+                                 frameworks=['vLLM']),
+                summary='Fixed mask off-by-one.',
+                symptoms=[], changes=[], verification=[], notes=[],
+                evidence=[dict(label='Fixture', url='evidence/fixture.json')],
+            )
+            case_ref = dict(kind='case', id='case-tax-1')
+            iss_ref = dict(kind='issue', id='iss-tax-1')
+            sol_ref = dict(kind='candidate', id='sol-tax-1')
+            relations = dict(
+                entities=[
+                    dict(case_ref, scope='Case scope', evidence=[fixture_ev],
+                         details=dict(title='Taxonomy roundtrip case', sources=[],
+                                      request=dict(hardware='NVIDIA H200', model='Qwen/Qwen3-8B',
+                                                   framework='vLLM', task='inference', goal='Verify mask'))),
+                    dict(iss_ref, scope='Issue scope', evidence=[issue_ev],
+                         details=dict(title='Mask offset bug', sources=[], classification='confirmed-defect')),
+                    dict(sol_ref, scope='Solution scope', evidence=[sol_ev],
+                         details=dict(title='Fix mask offset', sources=[], solution_type='patch',
+                                      target=dict(library='vLLM', version='0.8.5', commit=None),
+                                      applicability='vLLM 0.8.5',
+                                      evidence_level='source-inspected', decision='selected-for-further-study')),
+                ],
+                links=[
+                    dict(id='l1', relation='includes', scope='s', evidence=[fixture_ev],
+                         **{'from': case_ref, 'to': dict(kind='repair', id='rep-tax-1')}),
+                    dict(id='l2', relation='includes', scope='s', evidence=[issue_ev],
+                         **{'from': case_ref, 'to': iss_ref}),
+                    dict(id='l3', relation='includes', scope='s', evidence=[sol_ev],
+                         **{'from': case_ref, 'to': sol_ref}),
+                    dict(id='l4', relation='addresses', scope='s', evidence=[sol_ev],
+                         **{'from': sol_ref, 'to': iss_ref}),
+                    dict(id='l5', relation='documents', scope='s', evidence=[issue_ev],
+                         **{'from': iss_ref, 'to': dict(kind='repair', id='rep-tax-1')}),
+                ],
+            )
+            survey = dict(
+                updated_at=date, branches=[dict(branch='survey/f', commit='1' * 40)],
+                sources=[dict(id='s1')], models=[dict(id='m1')],
+                records=[dict(id='r1', model_id='m1', comparison_kind='native-reference',
+                              label='l', scope='s', metrics=[],
+                              source=dict(id='s1', commit='1' * 40, json_pointer='', url='https://example.org/' + '1' * 40))],
+                coverage=dict(recorded_views=1, numeric_metrics=0, branches=1, unique_source_files=1, raw_json_sources=1),
+            )
+            for fname, body in dict(
+                evaluations=dict(updated_at=date, evaluations=[]),
+                repairs=dict(updated_at=date, repairs=[repair], library_groups=[]),
+                relations=relations,
+                differences=survey,
+                **{'differences-raw': dict(sources={'s1': {}})},
+            ).items():
+                (site / 'data' / (fname + '.json')).write_text(json.dumps(dict(schema_version=1, **body)), encoding='utf-8')
+
+            compiled = compile_index(Catalog(site))
+            self.assertEqual(len(compiled['cases']), 1)
+            compiled_iss = compiled['cases'][0]['issues'][0]
+            compiled_sol = compiled['cases'][0]['solutions'][0]
+            self.assertEqual(compiled_iss['taxonomy']['root_cause'], 'RC1_SEMANTICS_STATE')
+            self.assertEqual(compiled_sol['taxonomy']['intervention'], 'INT1_BUG_FIX')
+
+            # Confirm cross-hardware upstream lineage recall works directly on the Catalog-compiled index
+            res = search(compiled, dict(hardware='Ascend 910C', model='Qwen3-8B', library='vllm-ascend', task='inference'))
+            self.assertEqual([d['issue_id'] for d in res['known_defects']], ['iss-tax-1'])
+            self.assertEqual(res['known_defects'][0]['taxonomy']['root_cause'], 'RC1_SEMANTICS_STATE')
+            self.assertEqual(res['known_defects'][0]['taxonomy']['intervention'], 'INT1_BUG_FIX')
+
 
 if __name__ == '__main__':
     unittest.main()

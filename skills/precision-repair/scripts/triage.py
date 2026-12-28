@@ -188,6 +188,8 @@ def triage(acceptance, reports=(), community=None):
             ev['taxonomy'] = defect['taxonomy']
         if is_upstream_prior:
             ev['upstream_lineage'] = True
+        if defect.get('query_fallback'):
+            ev['query_fallback'] = True
         _add(out, f'known cross-hardware defect ({scope}): {defect.get("title")}', ev, check_msg, 'cpu')
     def failed(*names):
         return [n for n in names if n in failing]

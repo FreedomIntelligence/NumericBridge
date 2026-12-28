@@ -280,35 +280,71 @@ def _hardware_family(name, index):
                 families.append(rule['family'])
         except (KeyError, TypeError, re.error):
             continue
-    non_cpu = [f for f in families if f != 'cpu']
-    return non_cpu[0] if non_cpu else (families[0] if families else None)
+    distinct_non_cpu = list(dict.fromkeys(f for f in families if f != 'cpu'))
+    if len(distinct_non_cpu) == 1:
+        return distinct_non_cpu[0]
+    if len(distinct_non_cpu) > 1:
+        return None
+    if 'cpu' in families:
+        if re.search(r'\b(?:offload|gpu|npu|accelerator)s?\b', cleaned):
+            return None
+        return 'cpu'
+    return None
+
+
+def _lib_key_variants(name):
+    key = _key(name)
+    if not key:
+        return set()
+    return {
+        key,
+        key.replace('_', '-'),
+        key.replace('-', '_'),
+        key.replace(' ', '-'),
+        key.replace('-', ' '),
+        key.replace(' ', '_'),
+        key.replace('_', ' '),
+    }
 
 
 def _upstream_lib_keys(req_lib, index):
-    if not req_lib:
+    req_key = _key(req_lib)
+    if not req_key:
         return set()
-    canon = _canonical_lib_key(req_lib, index)
-    variants = {req_lib, canon, req_lib.replace('_', '-'), req_lib.replace('-', '_'),
-                canon.replace('_', '-'), canon.replace('-', '_')}
+    canon = _canonical_lib_key(req_key, index)
+    req_variants = _lib_key_variants(req_key) | _lib_key_variants(canon)
     out = set()
-    for var in variants:
+    for var in req_variants:
         for target in UPSTREAM_LIBRARIES.get(var, ()):
-            out.add(_key(target))
+            out.update(_lib_key_variants(target))
             ck = _canonical_lib_key(target, index)
             if ck:
-                out.add(ck)
-    out.discard(req_lib)
-    out.discard(canon)
+                out.update(_lib_key_variants(ck))
+    out.difference_update(req_variants)
     return out
 
 
 def _extract_taxonomy(issue, linked_sols):
-    if isinstance(issue, dict) and isinstance(issue.get('taxonomy'), dict) and issue['taxonomy']:
-        return issue['taxonomy']
+    merged = {}
+    hw_specific = False
     for sol in linked_sols or ():
-        if isinstance(sol, dict) and isinstance(sol.get('taxonomy'), dict) and sol['taxonomy']:
-            return sol['taxonomy']
-    return None
+        tax = sol.get('taxonomy') if isinstance(sol, dict) else None
+        if isinstance(tax, dict) and tax:
+            if tax.get('hw_divergence_specific') is True:
+                hw_specific = True
+            for k, v in tax.items():
+                if k not in merged and v is not None:
+                    merged[k] = v
+    issue_tax = issue.get('taxonomy') if isinstance(issue, dict) else None
+    if isinstance(issue_tax, dict) and issue_tax:
+        if issue_tax.get('hw_divergence_specific') is True:
+            hw_specific = True
+        for k, v in issue_tax.items():
+            if v is not None:
+                merged[k] = v
+    if hw_specific:
+        merged['hw_divergence_specific'] = True
+    return merged or None
 
 
 def _entry_hw_families(configs, issue, target_lib_keys, index, fallback_families):
@@ -341,7 +377,7 @@ def _is_hw_specific_defect(taxonomy):
         return False
     if taxonomy.get('hw_divergence_specific') is True:
         return True
-    return str(taxonomy.get('root_cause') or '').strip() == 'RC6_BACKEND_HW_ADAPT'
+    return str(taxonomy.get('root_cause') or '').strip().upper() == 'RC6_BACKEND_HW_ADAPT'
 
 
 def _collect_known_defects(index, normalized, terms, *, defect_limit, include_workflows,
@@ -580,6 +616,8 @@ def _collect_known_defects(index, normalized, terms, *, defect_limit, include_wo
                 if pr['url'].lower() not in existing_pr_urls:
                     existing['upstream_prs'].append(pr)
                     existing_pr_urls.add(pr['url'].lower())
+            if 'taxonomy' not in existing and 'taxonomy' in item:
+                existing['taxonomy'] = deepcopy(item['taxonomy'])
     return [merged[k] for k in ordered_keys[:defect_limit]]
 
 
