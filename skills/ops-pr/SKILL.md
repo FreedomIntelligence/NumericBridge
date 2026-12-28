@@ -32,12 +32,20 @@ python3 -I -S -B "$OPS/scripts/audit_candidates.py" --repo "$REPO" \
    Verify each against source and the [category table](references/taxonomy-and-routing.md).
 2. Read the active track card. Reproduce one concrete defect or define a measurable
    optimization. Preserve tests, tolerances, CI controls and asynchronous APIs.
+   Do not modify deprecated `op_kernel/*_apt.cpp` files or do opportunistic helper
+   refactors during minimal C1/C2 fixes.
 3. Run [verify_patch.py](scripts/verify_patch.py) on exact base and head commits.
-   Static checks precede execution. Use a structured runner and strict OS confinement.
-   Supply `OPS_PR_VERIFIER_KEY` through a trusted environment outside the checkout.
-4. Run [preflight_check.py](scripts/preflight_check.py) with the same evidence,
-   a fresh complete snapshot, exact branches, CLA status and official PR sections.
-   Review the rendered Issue and PR. Never include credentials or private paths.
+   Static checks precede execution (Python 3.9 CI compatibility, `CXX`/`g++`
+   portability, CSV `newline=""`, checked `RunCompareData`, and
+   `ASSERT_NO_FATAL_FAILURE` around `ASSERT_*` helpers). Use a structured runner
+   and strict OS confinement. Supply `OPS_PR_VERIFIER_KEY` through a trusted
+   environment outside the checkout.
+4. Run an isolated-context diff review and [preflight_check.py](scripts/preflight_check.py)
+   with the same evidence, a fresh complete snapshot, exact branches, CLA status,
+   real linked Issue (never `"无"`/`"None"` when required), and official PR sections
+   (preflight appends the unified single-line NumericBridge attribution footer).
+   Review the rendered Issue and PR. Never include credentials, private paths,
+   or internal workflow references (verifier scripts, `$OPS`, `$WORK_DIR`, receipts, or sandbox names).
 5. Preview [pr_lifecycle.py](scripts/pr_lifecycle.py) with `submit --dry-run`.
    Follow the [AtomGit card](references/repo-cann-ops-blas.md) for authorized writes,
    recovery and read-only `watch`. Keep the model-diagnosis inbox separate.
