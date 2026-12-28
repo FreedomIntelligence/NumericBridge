@@ -16,7 +16,7 @@
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
-<p align="center"><a href="#框架概览">框架概览</a> · <a href="#快速开始">快速开始</a> · <a href="#典型案例">典型案例</a> · <a href="#评测与修复历史">评测与修复历史</a></p>
+<p align="center"><a href="#框架概览">框架概览</a> · <a href="#快速开始">快速开始</a> · <a href="#典型案例">典型案例</a> · <a href="#评测与修复历史">评测与修复历史</a> · <a href="#未来计划">未来计划</a></p>
 
 NumericBridge 用于对比、诊断和修复推理、训练、强化学习（RL）与扩散生成中的数值差异。确认配置后，可选择查阅社区案例，再在自己的环境中运行检查。修复用原负载复验，结果可选择分享给社区。
 
@@ -78,6 +78,13 @@ python -B "$workflow/precision-compare/examples/compare_gradients.py"
 
 - [历史归档](https://numericbridge.com/archive.html)可按配置查找既有评测和修复记录。
 - [结果与证据](https://numericbridge.com/paper.html)可查阅报告中的图表、实测数值及其来源。
+
+## 未来计划
+
+NumericBridge 仍在持续演进，当前重点推进以下方向：
+
+- **持续扩展真实案例覆盖** — 围绕更多 GPU / NPU 硬件平台、模型系列、框架版本与任务类型（推理、训练、RL 与扩散生成），不断补充经实测验证的精度评测、根因诊断、最小修复与上游贡献。
+- **持续优化流程 Token 效率与任务性能** — 进一步精简端到端工作流的上下文与 Token 开销，同时持续提升问题诊断准确率、修复成功率与整体执行效率。
 
 ## 参与贡献
 

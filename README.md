@@ -16,7 +16,7 @@
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><a href="#framework-overview">Overview</a> · <a href="#getting-started">Getting started</a> · <a href="#typical-cases">Typical cases</a> · <a href="#evaluation-and-repair-history">Results and repair history</a></p>
+<p align="center"><a href="#framework-overview">Overview</a> · <a href="#getting-started">Getting started</a> · <a href="#typical-cases">Typical cases</a> · <a href="#evaluation-and-repair-history">Results and repair history</a> · <a href="#future-work">Future work</a></p>
 
 NumericBridge helps compare, diagnose and repair numerical differences across inference, training, RL, and diffusion stacks. Confirm the setup, optionally look up community cases, then run the checks in your environment. Verify fixes on the original workload and share results with the community if you choose.
 
@@ -78,6 +78,13 @@ Use the [community case library](https://numericbridge.com/#/cases) to select yo
 
 - [History archive](https://numericbridge.com/archive.html) — look up earlier evaluations and repairs by configuration.
 - [Results and evidence](https://numericbridge.com/paper.html) — find the figures, measured values and source records behind a report.
+
+## Future work
+
+NumericBridge is under active development. Ongoing work focuses on two directions:
+
+- **Continuously expanding real-world cases** — adding verified precision evaluations, root-cause diagnoses, minimal fixes, and upstream contributions across more GPU/NPU hardware platforms, model families, frameworks, and workloads (inference, training, RL, and diffusion).
+- **Improving workflow token efficiency and task performance** — further reducing agent context and token overhead across the end-to-end pipeline while improving diagnosis accuracy, repair success rate, and execution speed.
 
 ## Contributing
 
