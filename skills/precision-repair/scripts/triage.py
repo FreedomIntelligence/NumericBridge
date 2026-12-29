@@ -164,20 +164,33 @@ def triage(acceptance, reports=(), community=None):
         seen_community.add(key)
         scope = defect.get('match_scope') or 'cross-hardware'
         prs = [p.get('url') for p in (defect.get('upstream_prs') or []) if isinstance(p, dict) and p.get('url')]
+        is_upstream_prior = bool(defect.get('upstream_lineage')) or str(scope).startswith('upstream_library')
         check_msg = (
+            'cross-hardware upstream isomorphic prior (with upstream PR): verify whether this pattern reproduces '
+            'on this downstream hardware (a downstream port may still be required); rule out immediately if '
+            'divergence is hardware-specific (RC6)'
+            if (is_upstream_prior and prs) else
             'check whether this known defect reproduces on this hardware/workload; if confirmed and already '
             'tracked by the listed upstream PR, verify the fix and record supporting cross-hardware evidence '
             'with decision=record_only + reason=existing_upstream_pr instead of drafting a duplicate PR'
             if prs else
+            'cross-hardware upstream isomorphic prior: verify whether this pattern reproduces on target '
+            'hardware before reusing its fix; rule out immediately if divergence is hardware-specific (RC6)'
+            if is_upstream_prior else
             'check whether this known cross-hardware/cross-model defect reproduces on this workload and reuse '
             'or validate its recorded fix before bisecting from scratch'
         )
-        _add(out, f'known cross-hardware defect ({scope}): {defect.get("title")}',
-             dict(case=defect.get('case_id'), issue=defect.get('issue_id'), match_scope=scope,
+        ev = dict(case=defect.get('case_id'), issue=defect.get('issue_id'), match_scope=scope,
                   differing_fields=defect.get('differing_fields') or [],
                   hardware_tested=defect.get('hardware_tested') or [],
-                  upstream_prs=prs),
-             check_msg, 'cpu')
+                  upstream_prs=prs)
+        if isinstance(defect.get('taxonomy'), dict) and defect['taxonomy']:
+            ev['taxonomy'] = defect['taxonomy']
+        if is_upstream_prior:
+            ev['upstream_lineage'] = True
+        if defect.get('query_fallback'):
+            ev['query_fallback'] = True
+        _add(out, f'known cross-hardware defect ({scope}): {defect.get("title")}', ev, check_msg, 'cpu')
     def failed(*names):
         return [n for n in names if n in failing]
     def ok(*names):

@@ -36,7 +36,12 @@ LIBRARIES = {
     'vLLM': ['vllm'], 'vllm_ascend': ['vllm-ascend', 'vllm_ascend', 'vLLM-Ascend selected source'],
     'Transformers': ['transformers', 'huggingface transformers'], 'PEFT': ['peft'], 'TRL': ['trl'],
     'Accelerate': ['accelerate'], 'Axolotl': ['axolotl'], 'Diffusers': ['diffusers'],
-    'FlashInfer': ['flashinfer'], 'MindSpeed-LLM': ['mindspeed-llm', 'mindspeed_llm'],
+    'FlashInfer': ['flashinfer'], 'MindSpeed': ['mindspeed', 'Ascend/MindSpeed'],
+    'MindSpeed-LLM': ['mindspeed-llm', 'mindspeed_llm', 'Ascend/MindSpeed-LLM'],
+    'MindSpeed-RL': ['mindspeed-rl', 'mindspeed_rl', 'Ascend/MindSpeed-RL'],
+    'Triton': ['triton', 'triton-lang/triton'], 'triton-ascend': ['triton_ascend', 'triton-lang/triton-ascend'],
+    'sgl-kernel-npu': ['sgl_kernel_npu', 'sgl-project/sgl-kernel-npu'],
+    'FlagGems': ['flaggems', 'flag_gems', 'flag-gems', 'flagos-ai/FlagGems'],
     'ROLL': ['roll', 'alibaba/roll'], 'Slime': ['slime'],
     'ms-swift': ['ms_swift', 'ms-swift'], 'LLaMA-Factory': ['llamafactory', 'llama-factory', 'llama_factory'],
     'verl': ['verl', 'VeRL'], 'OpenRLHF': ['openrlhf'], 'SGLang': ['sglang'],
@@ -276,6 +281,9 @@ def compile_index(catalog):
                         solution['change'] = _clip(ev_doc['change'], 400)
                         if not solution.get('summary'):
                             solution['summary'] = solution['change']
+                    tax = ev_doc.get('taxonomy')
+                    if isinstance(tax, dict) and tax:
+                        solution['taxonomy'] = deepcopy(tax)
                     ver = ev_doc.get('verification')
                     if isinstance(ver, dict):
                         metrics = [
@@ -317,6 +325,9 @@ def compile_index(catalog):
                     cdec = ev_doc.get('contribution_decision')
                     if isinstance(cdec, dict) and cdec.get('decision'):
                         issue['contribution_decision'] = deepcopy(cdec)
+                    tax = ev_doc.get('taxonomy')
+                    if isinstance(tax, dict) and tax:
+                        issue['taxonomy'] = deepcopy(tax)
                 case['issues'].append(issue)
             if kind not in ('comparison', 'repair'):
                 continue
