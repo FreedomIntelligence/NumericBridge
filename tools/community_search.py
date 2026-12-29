@@ -20,7 +20,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index', 'validate_search_receipt', 'UPSTREAM_LIBRARIES']
+__all__ = ['hardware_platforms', 'normalize_request', 'search', 'load_index', 'validate_search_receipt']
 FIELDS = ('hardware', 'model', 'library', 'task', 'version', 'model_size')
 CORE = ('hardware', 'model', 'library')
 STATUSES = ('needs-input', 'matched', 'no-keyword-match', 'related-only', 'no-records')
